@@ -30,9 +30,18 @@ type ConditionConfig struct {
 	ContextKey string             `json:"contextKey,omitempty"`
 }
 
+type Field struct {
+	Key       string             `json:"key"`
+	Label     string             `json:"label"`
+	Component string             `json:"component"`
+	Unit      string             `json:"unit,omitempty"`
+	Options   []condition.Option `json:"options,omitempty"`
+}
+
 type Loaded struct {
 	*ruleforge.Runtime
-	Scope condition.Scope
+	Scope  condition.Scope
+	Fields []Field
 }
 
 func LoadFile(path string) (*Loaded, error) {
@@ -61,18 +70,49 @@ func Build(cfg Config) (*Loaded, error) {
 		return nil, fmt.Errorf("规则配置缺少条件列表 conditions")
 	}
 	conditions := make([]condition.Condition, 0, len(cfg.Conditions))
+	fields := make([]Field, 0, len(cfg.Conditions))
+	fieldIndex := make(map[string]int, len(cfg.Conditions))
 	for index, item := range cfg.Conditions {
 		cond, err := buildCondition(scope, item)
 		if err != nil {
 			return nil, fmt.Errorf("第 %d 个条件配置无效: %w", index+1, err)
 		}
 		conditions = append(conditions, cond)
+		field := fieldOf(item)
+		if existing, ok := fieldIndex[field.Key]; ok {
+			if fields[existing].Component != field.Component {
+				return nil, fmt.Errorf("第 %d 个条件配置无效: 数据字段 %s 组件冲突", index+1, field.Key)
+			}
+			continue
+		}
+		fieldIndex[field.Key] = len(fields)
+		fields = append(fields, field)
 	}
 	runtime, err := ruleforge.New(conditions...)
 	if err != nil {
 		return nil, fmt.Errorf("初始化规则引擎失败: %w", err)
 	}
-	return &Loaded{Runtime: runtime, Scope: condition.Scope(scope)}, nil
+	return &Loaded{Runtime: runtime, Scope: condition.Scope(scope), Fields: fields}, nil
+}
+
+func resolveContextKey(cfg ConditionConfig) string {
+	if key := strings.TrimSpace(cfg.ContextKey); key != "" {
+		return key
+	}
+	return "condition_" + strconv.Itoa(cfg.Code)
+}
+
+func fieldOf(cfg ConditionConfig) Field {
+	field := Field{
+		Key:       resolveContextKey(cfg),
+		Label:     strings.TrimSpace(cfg.Label),
+		Component: strings.TrimSpace(cfg.Component),
+		Unit:      strings.TrimSpace(cfg.Unit),
+	}
+	if strings.TrimSpace(cfg.Component) == string(rule.ComponentSelect) {
+		field.Options = append([]condition.Option(nil), cfg.Options...)
+	}
+	return field
 }
 
 func buildCondition(scope string, cfg ConditionConfig) (condition.Condition, error) {
@@ -116,10 +156,7 @@ func buildCondition(scope string, cfg ConditionConfig) (condition.Condition, err
 		Operators: operators,
 		Scopes:    condition.NewScopeSet(condition.Scope(scope)),
 	}
-	contextKey := strings.TrimSpace(cfg.ContextKey)
-	if contextKey == "" {
-		contextKey = "condition_" + strconv.Itoa(cfg.Code)
-	}
+	contextKey := resolveContextKey(cfg)
 	switch component {
 	case rule.ComponentSelect:
 		return condition.NewEnumCondition(definition, cfg.Options, contextKey), nil
