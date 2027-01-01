@@ -16,7 +16,7 @@ function iconProps(size: number) {
   }
 }
 
-export function BrandIcon({ size = 22 }: IconProps) {
+export function BrandIcon({ size = 15 }: IconProps) {
   return (
     <svg {...iconProps(size)} strokeWidth={2.2}>
       <path d="M4 7h16" />
@@ -43,15 +43,6 @@ export function PlusIcon({ size = 15 }: IconProps) {
     <svg {...iconProps(size)}>
       <path d="M12 5v14" />
       <path d="M5 12h14" />
-    </svg>
-  )
-}
-
-export function ArrowLeftIcon({ size = 16 }: IconProps) {
-  return (
-    <svg {...iconProps(size)}>
-      <path d="M19 12H5" />
-      <path d="m12 19-7-7 7-7" />
     </svg>
   )
 }
@@ -95,16 +86,7 @@ export function PencilIcon({ size = 13 }: IconProps) {
   )
 }
 
-export function BracketsIcon({ size = 15 }: IconProps) {
-  return (
-    <svg {...iconProps(size)}>
-      <path d="M8 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h2" />
-      <path d="M16 3h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-2" />
-    </svg>
-  )
-}
-
-export function FolderPlusIcon({ size = 15 }: IconProps) {
+export function FolderPlusIcon({ size = 14 }: IconProps) {
   return (
     <svg {...iconProps(size)}>
       <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
@@ -119,23 +101,6 @@ export function SearchIcon({ size = 15 }: IconProps) {
     <svg {...iconProps(size)}>
       <circle cx="11" cy="11" r="7" />
       <path d="m20 20-3.5-3.5" />
-    </svg>
-  )
-}
-
-export function CopyIcon({ size = 13 }: IconProps) {
-  return (
-    <svg {...iconProps(size)}>
-      <rect x="9" y="9" width="12" height="12" rx="2" />
-      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-    </svg>
-  )
-}
-
-export function CheckIcon({ size = 13 }: IconProps) {
-  return (
-    <svg {...iconProps(size)}>
-      <path d="m5 12 4.5 4.5L19 7" />
     </svg>
   )
 }

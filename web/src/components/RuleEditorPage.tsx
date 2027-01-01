@@ -22,7 +22,7 @@ import type { MetaPage, RulePayload, RuleRecord } from '../types'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ExpressionFlow } from './ExpressionFlow'
 import { GroupEditor } from './GroupEditor'
-import { AlertCircleIcon, ArrowLeftIcon, CheckIcon, CopyIcon } from './icons'
+import { AlertCircleIcon } from './icons'
 
 interface Props {
   meta: MetaPage
@@ -52,7 +52,6 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
   const [preview, setPreview] = useState('')
   const [previewError, setPreviewError] = useState<PreviewError | null>(null)
   const [previewing, setPreviewing] = useState(false)
-  const [copied, setCopied] = useState(false)
   const [pendingLeave, setPendingLeave] = useState(false)
   const initialSnapshot = useRef('')
 
@@ -128,7 +127,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
   const expression = buildExpression(meta, items, previewError?.tokenIndex)
   const errorLocation = locateTokenError(items, previewError?.tokenIndex)
   const status = previewError ? 'error' : preview ? 'ok' : previewing || complete ? 'checking' : 'wait'
-  const statusLabel = previewError ? '需修正' : preview ? '校验通过' : previewing || complete ? '校验中' : '待补全'
+  const statusLabel = previewError ? '需修正' : preview ? '校验通过' : previewing || complete ? '校验中' : '待完善'
   const dirty = initialSnapshot.current !== '' && snapshotOf(name, items) !== initialSnapshot.current
 
   useEffect(() => {
@@ -146,16 +145,6 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
   function handleNameChange(value: string) {
     setName(value)
     if (nameError) setNameError('')
-  }
-
-  function copyText() {
-    navigator.clipboard.writeText(preview).then(
-      () => {
-        setCopied(true)
-        window.setTimeout(() => setCopied(false), 1500)
-      },
-      () => undefined,
-    )
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -188,135 +177,98 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
     }
   }
 
-  const topbar = (
-    <div className="editor-topbar">
-      <button type="button" className="back-link" onClick={leave}>
-        <ArrowLeftIcon size={15} />
-        规则列表
-      </button>
-      <div className="editor-heading">
-        <h2>{ruleId === null ? '新建规则' : `编辑规则 #${ruleId}`}</h2>
-        <p className="muted">{ruleId === null ? '组合条件并保存为一条可复用规则' : '调整规则结构与名称后保存'}</p>
-      </div>
-    </div>
-  )
+  const context = ruleId === null ? '新建规则' : `编辑规则 #${ruleId}`
 
   if (loading) {
     return (
-      <div className="page">
-        {topbar}
-        <div className="card">
-          <p className="empty-hint">正在读取规则…</p>
+      <div className="editor-page">
+        <div className="editor-toolbar">
+          <span className="editor-context">{context}</span>
         </div>
+        <p className="editor-loading">正在读取规则…</p>
       </div>
     )
   }
 
   if (loadError) {
     return (
-      <div className="page">
-        {topbar}
-        <div className="card">
-          <p className="form-error" role="alert">
-            <AlertCircleIcon size={15} />
-            {loadError}
-          </p>
+      <div className="editor-page">
+        <div className="editor-toolbar">
+          <span className="editor-context">{context}</span>
+          <button type="button" className="text-button" onClick={onBack}>
+            返回规则库
+          </button>
         </div>
+        <p className="form-error" role="alert">
+          <AlertCircleIcon size={15} />
+          {loadError}
+        </p>
       </div>
     )
   }
 
   return (
-    <div className="page">
-      {topbar}
-      <form className="editor-grid" onSubmit={handleSubmit} noValidate>
-        <section className="card editor-card">
-          <label className={`field name-field${nameError ? ' has-error' : ''}`}>
-            <span className="field-label">规则名称</span>
-            <input
-              aria-label="规则名称"
-              aria-invalid={nameError ? true : undefined}
-              type="text"
-              value={name}
-              autoComplete="off"
-              placeholder="例如：加急订单处理"
-              onChange={(event) => handleNameChange(event.target.value)}
-            />
-            {nameError && <span className="field-error">{nameError}</span>}
-          </label>
+    <div className="editor-page">
+      <div className="editor-toolbar">
+        <span className="editor-context">{context}</span>
+        <div className="editor-actions">
+          <button type="button" className="text-button" onClick={leave}>
+            取消
+          </button>
+          <button type="submit" form="rule-form" className="primary-button" disabled={saving}>
+            {saving ? '保存中…' : ruleId === null ? '保存规则' : '更新规则'}
+          </button>
+        </div>
+      </div>
 
-          <div className="structure-head">
-            <div>
-              <h3>规则结构</h3>
-              <p className="muted">“添加分组”等价于括号，组内条件优先组合；条件之间可选“且 / 或”</p>
-            </div>
-          </div>
-
-          <GroupEditor
-            meta={meta}
-            items={items}
-            onChange={setItems}
-            errorLocation={errorLocation}
+      <form id="rule-form" className="editor-form" onSubmit={handleSubmit} noValidate>
+        <div className="title-block">
+          <input
+            className="title-input"
+            aria-label="规则名称"
+            aria-invalid={nameError ? true : undefined}
+            type="text"
+            value={name}
+            autoComplete="off"
+            placeholder="未命名规则"
+            onChange={(event) => handleNameChange(event.target.value)}
           />
-        </section>
+          {nameError && <span className="field-error">{nameError}</span>}
+        </div>
 
-        <aside className="card preview-card">
+        <section className="preview-surface" aria-label="实时预览">
           <div className="preview-head">
-            <div>
-              <h3>实时预览</h3>
-              <p className="muted">根据当前结构实时校验</p>
-            </div>
-            <span className={`status-pill ${status}`}>
+            <span className="preview-label">实时预览</span>
+            <span className={`preview-status ${status}`}>
               <span className="status-dot" />
               {statusLabel}
             </span>
           </div>
-
-          <div className="preview-flow">
-            <ExpressionFlow tokens={expression} emptyText="添加条件后在此展示表达式" />
-          </div>
-
-          <div className="preview-foot">
-            {previewError ? (
-              <span className="error-line">
-                <AlertCircleIcon size={15} />
-                {formatTokenError(previewError.message, previewError.tokenIndex)}
-              </span>
-            ) : preview ? (
-              <div className="rule-text-block">
-                <div className="preview-text-head">
-                  <span className="preview-label">规则文本</span>
-                  <button type="button" className="copy-button" onClick={copyText}>
-                    {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
-                    {copied ? '已复制' : '复制'}
-                  </button>
-                </div>
-                <span className="rule-text">{preview}</span>
-              </div>
-            ) : previewing || complete ? (
-              <span>正在校验规则…</span>
-            ) : (
-              <span>补全虚线占位项后自动生成规则文本</span>
-            )}
-          </div>
-
-          {formError && (
-            <p className="form-error" role="alert">
-              <AlertCircleIcon size={15} />
-              {formError}
-            </p>
+          <ExpressionFlow tokens={expression} emptyText="添加条件后在此展示表达式" />
+          {previewError && (
+            <span className="error-line">
+              <AlertCircleIcon size={14} />
+              {formatTokenError(previewError.message, previewError.tokenIndex)}
+            </span>
           )}
+        </section>
 
-          <div className="editor-actions">
-            <button type="submit" className="primary-button" disabled={saving}>
-              {saving ? '保存中…' : ruleId === null ? '保存规则' : '更新规则'}
-            </button>
-            <button type="button" className="secondary-button" onClick={leave}>
-              取消
-            </button>
+        <section className="structure-section">
+          <div className="section-head">
+            <h3>规则结构</h3>
+            <span>分组自动添加括号</span>
           </div>
-        </aside>
+          <GroupEditor meta={meta} items={items} onChange={setItems} errorLocation={errorLocation} />
+        </section>
+
+        {formError && (
+          <p className="form-error" role="alert">
+            <AlertCircleIcon size={15} />
+            {formError}
+          </p>
+        )}
       </form>
+
       {pendingLeave && (
         <ConfirmDialog
           title="放弃未保存的修改？"

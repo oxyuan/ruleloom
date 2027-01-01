@@ -15,8 +15,6 @@ import {
 import {
   ArrowDownIcon,
   ArrowUpIcon,
-  BracketsIcon,
-  CheckIcon,
   FolderPlusIcon,
   PlusIcon,
   TrashIcon,
@@ -99,14 +97,13 @@ export function GroupEditor({ meta, items, onChange, errorLocation, depth = 0, o
 
   return (
     <div className={`group-editor${depth > 0 ? ' nested' : ''}`}>
-      {items.length === 0 && <p className="group-empty">该分组暂无条件，请添加条件或分组。</p>}
+      {items.length === 0 && <p className="group-empty">暂无内容</p>}
       {items.map((item, index) => {
         const itemError = errorLocation?.itemId === item.id
         return (
           <Fragment key={item.id}>
             {index > 0 && (
               <div className="connector-bar">
-                <span className="connector-line" aria-hidden="true" />
                 <div
                   className="connector-switch"
                   role="group"
@@ -127,19 +124,12 @@ export function GroupEditor({ meta, items, onChange, errorLocation, depth = 0, o
                     )
                   })}
                 </div>
-                <span className="connector-line" aria-hidden="true" />
               </div>
             )}
             {item.kind === 'group' ? (
               <section className={`group-block${itemError ? ' invalid' : ''}`} aria-label={`条件分组 ${index + 1}`}>
                 <div className="group-head">
-                  <div className="group-title">
-                    <span className="group-icon">
-                      <BracketsIcon size={14} />
-                    </span>
-                    <span>条件分组</span>
-                    <span className="group-hint">括号内条件优先组合</span>
-                  </div>
+                  <span className="group-label">分组</span>
                   <RowActions
                     index={index}
                     total={items.length}
@@ -159,12 +149,8 @@ export function GroupEditor({ meta, items, onChange, errorLocation, depth = 0, o
               </section>
             ) : (
               <div className={`condition-row${itemError ? ' invalid' : ''}`}>
-                <span className="row-index">{index + 1}</span>
                 <div className="condition-fields">
-                  <label
-                    className={`field${itemError && errorLocation?.field === 'condition' ? ' has-error' : ''}`}
-                  >
-                    <span className="field-label">条件</span>
+                  <div className={`field${itemError && errorLocation?.field === 'condition' ? ' has-error' : ''}`}>
                     <select
                       aria-label={`条件 ${index + 1}`}
                       value={item.condition}
@@ -177,11 +163,8 @@ export function GroupEditor({ meta, items, onChange, errorLocation, depth = 0, o
                         </option>
                       ))}
                     </select>
-                  </label>
-                  <label
-                    className={`field${itemError && errorLocation?.field === 'operator' ? ' has-error' : ''}`}
-                  >
-                    <span className="field-label">符号</span>
+                  </div>
+                  <div className={`field${itemError && errorLocation?.field === 'operator' ? ' has-error' : ''}`}>
                     <select
                       aria-label={`符号 ${index + 1}`}
                       value={item.operator}
@@ -196,11 +179,8 @@ export function GroupEditor({ meta, items, onChange, errorLocation, depth = 0, o
                           </option>
                         ))}
                     </select>
-                  </label>
-                  <div
-                    className={`field${itemError && errorLocation?.field === 'value' ? ' has-error' : ''}`}
-                  >
-                    <span className="field-label">右值</span>
+                  </div>
+                  <div className={`field${itemError && errorLocation?.field === 'value' ? ' has-error' : ''}`}>
                     <ValueControl
                       item={valueItem(findConfig(meta, item.condition))}
                       operator={item.operator}
@@ -255,7 +235,7 @@ function RowActions({ index, total, onMove, onRemove, removeLabel }: RowActionsP
         disabled={index === 0}
         onClick={() => onMove(-1)}
       >
-        <ArrowUpIcon size={15} />
+        <ArrowUpIcon size={14} />
       </button>
       <button
         type="button"
@@ -265,7 +245,7 @@ function RowActions({ index, total, onMove, onRemove, removeLabel }: RowActionsP
         disabled={index === total - 1}
         onClick={() => onMove(1)}
       >
-        <ArrowDownIcon size={15} />
+        <ArrowDownIcon size={14} />
       </button>
       <button
         type="button"
@@ -274,7 +254,7 @@ function RowActions({ index, total, onMove, onRemove, removeLabel }: RowActionsP
         title="删除"
         onClick={onRemove}
       >
-        <TrashIcon size={15} />
+        <TrashIcon size={14} />
       </button>
     </div>
   )
@@ -322,7 +302,6 @@ function ValueControl({ item, operator, value, index, onChange }: ValueControlPr
                   )
                 }}
               >
-                {active && <CheckIcon size={12} />}
                 {option.label}
               </button>
             )

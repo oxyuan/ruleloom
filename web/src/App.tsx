@@ -3,13 +3,7 @@ import { deleteRule, errorMessage, fetchMeta, fetchRules } from './api'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { RuleEditorPage } from './components/RuleEditorPage'
 import { RuleListPage } from './components/RuleListPage'
-import {
-  AlertCircleIcon,
-  BrandIcon,
-  CheckCircleIcon,
-  LayersIcon,
-  PlusIcon,
-} from './components/icons'
+import { AlertCircleIcon, BrandIcon, CheckCircleIcon } from './components/icons'
 import type { MetaPage, RuleRecord } from './types'
 
 type Route =
@@ -83,7 +77,7 @@ export function App() {
 
   useEffect(() => {
     if (!notice) return
-    const timer = window.setTimeout(() => setNotice(''), 3600)
+    const timer = window.setTimeout(() => setNotice(''), 3200)
     return () => window.clearTimeout(timer)
   }, [notice])
 
@@ -142,49 +136,39 @@ export function App() {
   const route = parseRoute(path)
 
   return (
-    <div className="app-layout">
-      <aside className="sidebar">
-        <div className="sidebar-brand">
-          <span className="brand-mark" aria-hidden="true">
-            <BrandIcon size={20} />
-          </span>
-          <div>
-            <h1>RuleLoom</h1>
-            <span>规则编排工作台</span>
-          </div>
-        </div>
-        <nav className="sidebar-nav" aria-label="主导航">
-          <button
-            type="button"
-            className={`nav-item${route.name === 'list' || route.name === 'edit' ? ' active' : ''}`}
-            onClick={() => requestNavigate('/')}
-          >
-            <LayersIcon size={17} />
-            规则库
+    <div className="site">
+      <header className="site-header">
+        <div className="site-inner">
+          <button type="button" className="wordmark" onClick={() => requestNavigate('/')}>
+            <span className="wordmark-mark" aria-hidden="true">
+              <BrandIcon size={14} />
+            </span>
+            RuleLoom
           </button>
-          <button
-            type="button"
-            className={`nav-item${route.name === 'create' ? ' active' : ''}`}
-            onClick={() => requestNavigate('/new')}
-          >
-            <PlusIcon size={16} />
-            新建规则
-          </button>
-        </nav>
-        <div className="sidebar-foot">
-          <span className="engine-dot" />
-          <div>
-            <span>RuleForge 引擎</span>
-            <small>本地 SQLite 存储</small>
-          </div>
+          <nav className="site-nav" aria-label="主导航">
+            <button
+              type="button"
+              className={route.name === 'list' || route.name === 'edit' ? 'active' : ''}
+              onClick={() => requestNavigate('/')}
+            >
+              规则库
+            </button>
+            <button
+              type="button"
+              className={route.name === 'create' ? 'active' : ''}
+              onClick={() => requestNavigate('/new')}
+            >
+              新建规则
+            </button>
+          </nav>
         </div>
-      </aside>
+      </header>
 
-      <main className="app-main">
+      <main className="site-main">
         {notice && (
           <div className="toast" role="status">
             <span className="toast-icon">
-              <CheckCircleIcon size={17} />
+              <CheckCircleIcon size={16} />
             </span>
             {notice}
           </div>
@@ -219,9 +203,9 @@ export function App() {
               onDirtyChange={setEditorDirty}
             />
           ) : (
-            <div className="card">
-              <p className="empty-hint">{metaError ? '规则元数据不可用，无法创建规则。' : '正在加载规则元数据…'}</p>
-            </div>
+            <p className="editor-loading">
+              {metaError ? '规则元数据不可用，无法创建规则。' : '正在加载规则元数据…'}
+            </p>
           ))}
         {route.name === 'edit' &&
           (meta ? (
@@ -234,19 +218,17 @@ export function App() {
               onDirtyChange={setEditorDirty}
             />
           ) : (
-            <div className="card">
-              <p className="empty-hint">{metaError ? '规则元数据不可用，无法编辑规则。' : '正在加载规则元数据…'}</p>
-            </div>
+            <p className="editor-loading">
+              {metaError ? '规则元数据不可用，无法编辑规则。' : '正在加载规则元数据…'}
+            </p>
           ))}
         {route.name === 'notfound' && (
-          <div className="page">
-            <div className="card notfound-card">
-              <h2>页面不存在</h2>
-              <p className="muted">当前地址没有对应的页面。</p>
-              <button type="button" className="secondary-button" onClick={() => navigate('/', true)}>
-                返回规则列表
-              </button>
-            </div>
+          <div className="notfound">
+            <h2>页面不存在</h2>
+            <p>当前地址没有对应的页面。</p>
+            <button type="button" className="text-button" onClick={() => navigate('/', true)}>
+              返回规则库
+            </button>
           </div>
         )}
       </main>
