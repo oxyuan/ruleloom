@@ -162,8 +162,9 @@ export function operatorOptions(config: MetaConfig | undefined): Option[] {
   return operatorItem(config)?.enums ?? []
 }
 
-export function isSetComparison(operator: string): boolean {
-  return operator === '11' || operator === '13' || operator === '14'
+export function isSetComparison(meta: MetaPage | null, condition: string, operator: string): boolean {
+  const operators = operatorItem(findConfig(meta, condition))?.operators ?? []
+  return operators.some((item) => item.value === operator && item.multipleValues)
 }
 
 export function isComplete(items: RuleItem[]): boolean {
@@ -187,7 +188,7 @@ export function valueFormatError(meta: MetaPage | null, item: ComparisonItem): s
   const definition = valueItem(findConfig(meta, item.condition))
   if (!definition || definition.component !== 'input') return null
   const parts = item.value.split(',')
-  if (!isSetComparison(item.operator) && parts.length > 1) {
+  if (!isSetComparison(meta, item.condition, item.operator) && parts.length > 1) {
     return '当前操作符只允许填写一个值'
   }
   for (const raw of parts) {

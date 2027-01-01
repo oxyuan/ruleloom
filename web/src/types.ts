@@ -11,16 +11,24 @@ export interface Option {
   label: string
 }
 
+export interface MetaOperator {
+  value: string
+  label: string
+  multipleValues: boolean
+}
+
 export interface MetaItem {
   kind: TokenKind
   component: ComponentKind
   enums: Option[]
+  operators?: MetaOperator[]
   desc: string
 }
 
 export interface MetaConfig {
   value: string
   label: string
+  contextKey?: string
   chain: MetaItem[]
 }
 

@@ -90,7 +90,9 @@ export function GroupEditor({
 
   function changeOperator(item: ComparisonItem, operator: string) {
     const value =
-      !isSetComparison(operator) && item.value.includes(',') ? item.value.split(',')[0] : item.value
+      !isSetComparison(meta, item.condition, operator) && item.value.includes(',')
+        ? item.value.split(',')[0]
+        : item.value
     replaceItem(item.id, { ...item, operator, value })
   }
 
@@ -205,7 +207,7 @@ export function GroupEditor({
                   >
                     <ValueControl
                       item={valueItem(findConfig(meta, item.condition))}
-                      operator={item.operator}
+                      multiple={isSetComparison(meta, item.condition, item.operator)}
                       value={item.value}
                       index={index}
                       labelPrefix={labelPrefix}
@@ -288,14 +290,14 @@ function RowActions({ index, total, labelPrefix, onMove, onRemove, removeLabel }
 
 interface ValueControlProps {
   item: MetaItem | undefined
-  operator: string
+  multiple: boolean
   value: string
   index: number
   labelPrefix: string
   onChange: (value: string) => void
 }
 
-function ValueControl({ item, operator, value, index, labelPrefix, onChange }: ValueControlProps) {
+function ValueControl({ item, multiple, value, index, labelPrefix, onChange }: ValueControlProps) {
   const valueLabel = `${labelPrefix}右值 ${index + 1}`
   if (!item) {
     return (
@@ -306,7 +308,7 @@ function ValueControl({ item, operator, value, index, labelPrefix, onChange }: V
   }
 
   if (item.component === 'select' && item.enums.length > 0) {
-    if (isSetComparison(operator)) {
+    if (multiple) {
       const selected = value ? value.split(',') : []
       return (
         <div className="value-options" role="group" aria-label={valueLabel}>
@@ -367,7 +369,7 @@ function ValueControl({ item, operator, value, index, labelPrefix, onChange }: V
         type="text"
         inputMode="numeric"
         value={value}
-        placeholder={isSetComparison(operator) ? '逗号分隔多个值' : '请输入值'}
+        placeholder={multiple ? '逗号分隔多个值' : '请输入值'}
         onChange={(event) => onChange(event.target.value)}
       />
       {item.desc && <span className="unit">{item.desc}</span>}
