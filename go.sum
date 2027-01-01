@@ -10,6 +10,8 @@ github.com/ncruces/go-strftime v0.1.9 h1:bY0MQC28UADQmHmaF5dgpLmImcShSi2kHU9XLdh
 github.com/ncruces/go-strftime v0.1.9/go.mod h1:Fwc5htZGVVkseilnfgOVb9mKy6w1naJmn9CehxcKcls=
 github.com/oxyuan/ruleforge v0.1.1-0.20270101160646-3e755cfcf47c h1:7p52cwsh5FCjuI2mueVTQyuizWOwJkUyGIR6PYp+l1g=
 github.com/oxyuan/ruleforge v0.1.1-0.20270101160646-3e755cfcf47c/go.mod h1:nYE0RjadTc5ILVr7bUP4W9LcSpPTFtzXqhDe57a0qYY=
+github.com/oxyuan/ruleforge v0.1.1-0.20270101173051-6827935b632c h1:BdKfh4GmLpPhRjdHXKkKzGp/bu9sWFfa66bzpkogxFM=
+github.com/oxyuan/ruleforge v0.1.1-0.20270101173051-6827935b632c/go.mod h1:nYE0RjadTc5ILVr7bUP4W9LcSpPTFtzXqhDe57a0qYY=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec/go.mod h1:qqbHyh8v60DhA7CoWK5oRCqLrMHRGoxYCSS9EjAz6Eo=
 golang.org/x/mod v0.16.0 h1:QX4fJ0Rr5cPQCF7O9lh9Se4pmwfwskqZfq5moyldzic=
