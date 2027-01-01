@@ -93,17 +93,19 @@ export function RuleListPage({ rules, loading, error, onCreate, onEdit, onDelete
             const conditionCount = rule.tokens.filter((token) => token.kind === 'condition').length
             return (
               <li key={rule.id} className="rule-card">
-                <div className="rule-card-head">
-                  <div className="rule-title">
-                    <span className="rule-mark" aria-hidden="true">
-                      <LayersIcon size={15} />
-                    </span>
-                    <h3>{rule.name}</h3>
+                <div className="rule-main">
+                  <div className="rule-card-head">
+                    <div className="rule-title">
+                      <span className="rule-mark" aria-hidden="true">
+                        <LayersIcon size={15} />
+                      </span>
+                      <h3>{rule.name}</h3>
+                      <span className="rule-id">#{rule.id}</span>
+                    </div>
                   </div>
-                  <span className="rule-id">#{rule.id}</span>
+                  <p className="rule-description">{rule.description}</p>
                 </div>
-                <p className="rule-description">{rule.description}</p>
-                <div className="rule-card-foot">
+                <div className="rule-side">
                   <span className="rule-meta">
                     {conditionCount} 个条件 · 更新于 {formatTime(rule.updatedAt)}
                   </span>

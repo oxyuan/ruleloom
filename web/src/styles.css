@@ -506,9 +506,9 @@ input:disabled {
 }
 
 .rule-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -516,8 +516,9 @@ input:disabled {
 
 .rule-card {
   display: flex;
-  flex-direction: column;
-  padding: 18px;
+  align-items: center;
+  gap: 28px;
+  padding: 18px 20px;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--surface);
@@ -530,10 +531,16 @@ input:disabled {
   box-shadow: 0 8px 24px -18px rgba(28, 25, 23, 0.28);
 }
 
+.rule-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
 .rule-card-head {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
   gap: 10px;
 }
 
@@ -542,6 +549,17 @@ input:disabled {
   align-items: center;
   gap: 9px;
   min-width: 0;
+  flex-wrap: wrap;
+}
+
+.rule-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  align-self: stretch;
 }
 
 .rule-mark {
@@ -577,8 +595,8 @@ input:disabled {
 }
 
 .rule-description {
-  margin: 14px 0 0;
-  padding: 12px 14px;
+  margin: 10px 0 0;
+  padding: 11px 14px;
   border: 1px solid #f2f1ef;
   border-radius: 10px;
   background: var(--surface-muted);
@@ -588,19 +606,10 @@ input:disabled {
   overflow-wrap: anywhere;
 }
 
-.rule-card-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: auto;
-  padding-top: 14px;
-  flex-wrap: wrap;
-}
-
 .rule-meta {
   font-size: 11.5px;
   color: var(--faint);
+  white-space: nowrap;
 }
 
 .rule-actions {
@@ -1291,10 +1300,6 @@ input:disabled {
   .preview-card {
     position: static;
   }
-
-  .rule-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
 @media (max-width: 700px) {
@@ -1323,6 +1328,19 @@ input:disabled {
   .search-box {
     flex: 1;
     min-width: 180px;
+  }
+
+  .rule-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+  }
+
+  .rule-side {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    align-self: auto;
   }
 
   .condition-row {
