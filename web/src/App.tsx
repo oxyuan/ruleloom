@@ -3,7 +3,13 @@ import { deleteRule, errorMessage, fetchMeta, fetchRules } from './api'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { RuleEditorPage } from './components/RuleEditorPage'
 import { RuleListPage } from './components/RuleListPage'
-import { AlertCircleIcon, BrandIcon, CheckCircleIcon } from './components/icons'
+import {
+  AlertCircleIcon,
+  BrandIcon,
+  CheckCircleIcon,
+  LayersIcon,
+  PlusIcon,
+} from './components/icons'
 import type { MetaPage, RuleRecord } from './types'
 
 type Route =
@@ -34,12 +40,18 @@ export function App() {
   const [notice, setNotice] = useState('')
   const [pendingDelete, setPendingDelete] = useState<RuleRecord | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [editorDirty, setEditorDirty] = useState(false)
+  const [pendingPath, setPendingPath] = useState<string | null>(null)
 
   useEffect(() => {
     const onPopState = () => setPath(window.location.pathname)
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
+
+  useEffect(() => {
+    setEditorDirty(false)
+  }, [path])
 
   useEffect(() => {
     let active = true
@@ -85,6 +97,21 @@ export function App() {
     window.scrollTo({ top: 0 })
   }
 
+  function requestNavigate(to: string) {
+    if (editorDirty) {
+      setPendingPath(to)
+      return
+    }
+    navigate(to)
+  }
+
+  function confirmPendingPath() {
+    const target = pendingPath
+    setPendingPath(null)
+    setEditorDirty(false)
+    if (target) navigate(target)
+  }
+
   function handleSaved(rule: RuleRecord, created: boolean) {
     setRules((current) =>
       created ? [rule, ...current] : current.map((item) => (item.id === rule.id ? rule : item)),
@@ -115,42 +142,64 @@ export function App() {
   const route = parseRoute(path)
 
   return (
-    <div className="app-shell">
-      <header className="app-header">
-        <div className="brand">
+    <div className="app-layout">
+      <aside className="sidebar">
+        <div className="sidebar-brand">
           <span className="brand-mark" aria-hidden="true">
-            <BrandIcon size={22} />
+            <BrandIcon size={20} />
           </span>
           <div>
             <h1>RuleLoom</h1>
-            <p className="subtitle">可视化编排规则，实时校验并保存到本地规则库</p>
+            <span>规则编排工作台</span>
           </div>
         </div>
-        <span className="engine-badge">
+        <nav className="sidebar-nav" aria-label="主导航">
+          <button
+            type="button"
+            className={`nav-item${route.name === 'list' || route.name === 'edit' ? ' active' : ''}`}
+            onClick={() => requestNavigate('/')}
+          >
+            <LayersIcon size={17} />
+            规则库
+          </button>
+          <button
+            type="button"
+            className={`nav-item${route.name === 'create' ? ' active' : ''}`}
+            onClick={() => requestNavigate('/new')}
+          >
+            <PlusIcon size={16} />
+            新建规则
+          </button>
+        </nav>
+        <div className="sidebar-foot">
           <span className="engine-dot" />
-          RuleForge 引擎 · 本地 SQLite
-        </span>
-      </header>
-
-      {notice && (
-        <div className="toast" role="status">
-          <span className="toast-icon">
-            <CheckCircleIcon size={17} />
-          </span>
-          {notice}
+          <div>
+            <span>RuleForge 引擎</span>
+            <small>本地 SQLite 存储</small>
+          </div>
         </div>
-      )}
+      </aside>
 
-      {metaError && (
-        <p className="error-banner" role="alert">
-          <AlertCircleIcon size={16} />
-          加载规则元数据失败：{metaError}
-        </p>
-      )}
+      <main className="app-main">
+        {notice && (
+          <div className="toast" role="status">
+            <span className="toast-icon">
+              <CheckCircleIcon size={17} />
+            </span>
+            {notice}
+          </div>
+        )}
 
-      <main>
+        {metaError && (
+          <p className="error-banner" role="alert">
+            <AlertCircleIcon size={16} />
+            加载规则元数据失败：{metaError}
+          </p>
+        )}
+
         {route.name === 'list' && (
           <RuleListPage
+            meta={meta}
             rules={rules}
             loading={rulesLoading}
             error={rulesError}
@@ -167,6 +216,7 @@ export function App() {
               ruleId={null}
               onSaved={handleSaved}
               onBack={() => navigate('/', true)}
+              onDirtyChange={setEditorDirty}
             />
           ) : (
             <div className="card">
@@ -181,6 +231,7 @@ export function App() {
               ruleId={route.id}
               onSaved={handleSaved}
               onBack={() => navigate('/', true)}
+              onDirtyChange={setEditorDirty}
             />
           ) : (
             <div className="card">
@@ -188,15 +239,18 @@ export function App() {
             </div>
           ))}
         {route.name === 'notfound' && (
-          <div className="card notfound-card">
-            <h2>页面不存在</h2>
-            <p className="muted">当前地址没有对应的页面。</p>
-            <button type="button" className="secondary-button" onClick={() => navigate('/', true)}>
-              返回规则列表
-            </button>
+          <div className="page">
+            <div className="card notfound-card">
+              <h2>页面不存在</h2>
+              <p className="muted">当前地址没有对应的页面。</p>
+              <button type="button" className="secondary-button" onClick={() => navigate('/', true)}>
+                返回规则列表
+              </button>
+            </div>
           </div>
         )}
       </main>
+
       {pendingDelete && (
         <ConfirmDialog
           title="删除规则"
@@ -208,6 +262,17 @@ export function App() {
           onCancel={() => {
             if (!deleting) setPendingDelete(null)
           }}
+        />
+      )}
+      {pendingPath && (
+        <ConfirmDialog
+          title="放弃未保存的修改？"
+          description="当前规则尚未保存，离开编辑页后修改将丢失。"
+          confirmLabel="离开编辑页"
+          cancelLabel="继续编辑"
+          danger
+          onConfirm={confirmPendingPath}
+          onCancel={() => setPendingPath(null)}
         />
       )}
     </div>

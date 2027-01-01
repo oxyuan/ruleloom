@@ -20,6 +20,7 @@ import {
 } from '../ruleModel'
 import type { MetaPage, RulePayload, RuleRecord } from '../types'
 import { ConfirmDialog } from './ConfirmDialog'
+import { ExpressionFlow } from './ExpressionFlow'
 import { GroupEditor } from './GroupEditor'
 import { AlertCircleIcon, ArrowLeftIcon, CheckIcon, CopyIcon } from './icons'
 
@@ -28,6 +29,7 @@ interface Props {
   ruleId: number | null
   onSaved: (rule: RuleRecord, created: boolean) => void
   onBack: () => void
+  onDirtyChange: (dirty: boolean) => void
 }
 
 interface PreviewError {
@@ -39,7 +41,7 @@ function snapshotOf(name: string, items: RuleItem[]): string {
   return JSON.stringify({ name, tokens: toTokens(items) })
 }
 
-export function RuleEditorPage({ meta, ruleId, onSaved, onBack }: Props) {
+export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }: Props) {
   const [loading, setLoading] = useState(ruleId !== null)
   const [loadError, setLoadError] = useState('')
   const [name, setName] = useState('')
@@ -128,6 +130,10 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack }: Props) {
   const status = previewError ? 'error' : preview ? 'ok' : previewing || complete ? 'checking' : 'wait'
   const statusLabel = previewError ? '需修正' : preview ? '校验通过' : previewing || complete ? '校验中' : '待补全'
   const dirty = initialSnapshot.current !== '' && snapshotOf(name, items) !== initialSnapshot.current
+
+  useEffect(() => {
+    onDirtyChange(dirty)
+  }, [dirty, onDirtyChange])
 
   function leave() {
     if (dirty) {
@@ -267,15 +273,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack }: Props) {
           </div>
 
           <div className="preview-flow">
-            {expression.length === 0 ? (
-              <span className="expr-empty">添加条件后在此展示表达式</span>
-            ) : (
-              expression.map((token) => (
-                <span key={token.key} className={`expr-token kind-${token.kind} ${token.state}`}>
-                  {token.text}
-                </span>
-              ))
-            )}
+            <ExpressionFlow tokens={expression} emptyText="添加条件后在此展示表达式" />
           </div>
 
           <div className="preview-foot">
