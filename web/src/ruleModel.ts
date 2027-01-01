@@ -172,6 +172,29 @@ export function isComplete(items: RuleItem[]): boolean {
   })
 }
 
+export function hasValueFormatError(meta: MetaPage | null, items: RuleItem[]): boolean {
+  return items.some((item) =>
+    item.kind === 'comparison' ? valueFormatError(meta, item) !== null : hasValueFormatError(meta, item.items),
+  )
+}
+
+export function valueFormatError(meta: MetaPage | null, item: ComparisonItem): string | null {
+  if (item.condition === '' || item.operator === '' || item.value.trim() === '') return null
+  const definition = valueItem(findConfig(meta, item.condition))
+  if (!definition || definition.component !== 'input') return null
+  const parts = item.value.split(',')
+  if (!isSetComparison(item.operator) && parts.length > 1) {
+    return '当前操作符只允许填写一个值'
+  }
+  for (const raw of parts) {
+    const trimmed = raw.trim()
+    if (!/^-?\d+$/.test(trimmed)) {
+      return `值 ${trimmed === '' ? '空' : trimmed} 不是合法整数`
+    }
+  }
+  return null
+}
+
 export interface ErrorLocation {
   itemId: string
   field?: 'condition' | 'operator' | 'value'

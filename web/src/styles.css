@@ -92,6 +92,7 @@ button:disabled {
   font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.02em;
+  text-decoration: none;
 }
 
 .wordmark-mark {
@@ -110,21 +111,22 @@ button:disabled {
   gap: 2px;
 }
 
-.site-nav button {
+.site-nav a {
   padding: 6px 10px;
   border-radius: 8px;
   color: var(--muted);
   font-size: 13px;
   font-weight: 500;
+  text-decoration: none;
   transition: color 0.15s ease, background-color 0.15s ease;
 }
 
-.site-nav button:hover {
+.site-nav a:hover {
   color: var(--ink);
   background: var(--soft);
 }
 
-.site-nav button.active {
+.site-nav a.active {
   color: var(--ink);
   font-weight: 600;
 }
@@ -683,6 +685,14 @@ input.title-input:focus {
   padding: 2px 8px;
 }
 
+.preview-summary {
+  margin: 0;
+  color: var(--faint);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .error-line {
   display: inline-flex;
   align-items: flex-start;
@@ -983,6 +993,20 @@ input.title-input:focus {
 .error-banner svg {
   flex: 0 0 auto;
   margin-top: 2px;
+}
+
+.error-banner .banner-action {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 2px 8px;
+  color: inherit;
+  font-size: 12.5px;
+  text-decoration: underline;
+}
+
+.error-banner .banner-action:hover {
+  color: inherit;
+  background: rgba(0, 0, 0, 0.05);
 }
 
 .editor-loading {

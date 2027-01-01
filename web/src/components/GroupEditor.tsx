@@ -7,6 +7,7 @@ import {
   isSetComparison,
   logicalConnectors,
   operatorOptions,
+  valueFormatError,
   valueItem,
   type ComparisonItem,
   type ErrorLocation,
@@ -26,11 +27,21 @@ interface Props {
   onChange: (items: RuleItem[]) => void
   errorLocation: ErrorLocation | null
   depth?: number
+  pathPrefix?: string
   onRemove?: () => void
 }
 
-export function GroupEditor({ meta, items, onChange, errorLocation, depth = 0, onRemove }: Props) {
+export function GroupEditor({
+  meta,
+  items,
+  onChange,
+  errorLocation,
+  depth = 0,
+  pathPrefix = '',
+  onRemove,
+}: Props) {
   const connectors = logicalConnectors(meta)
+  const labelPrefix = pathPrefix ? `${pathPrefix} ` : ''
 
   function replaceItem(id: string, next: RuleItem) {
     onChange(items.map((item) => (item.id === id ? next : item)))
@@ -100,6 +111,8 @@ export function GroupEditor({ meta, items, onChange, errorLocation, depth = 0, o
       {items.length === 0 && <p className="group-empty">暂无内容</p>}
       {items.map((item, index) => {
         const itemError = errorLocation?.itemId === item.id
+        const valueError = item.kind === 'comparison' ? valueFormatError(meta, item) : null
+        const childPrefix = labelPrefix ? `${labelPrefix}分组 ${index + 1}` : `分组 ${index + 1}`
         return (
           <Fragment key={item.id}>
             {index > 0 && (
@@ -107,7 +120,7 @@ export function GroupEditor({ meta, items, onChange, errorLocation, depth = 0, o
                 <div
                   className="connector-switch"
                   role="group"
-                  aria-label={`第 ${index + 1} 项与上一项的关系`}
+                  aria-label={`${labelPrefix}第 ${index + 1} 项与上一项的关系`}
                 >
                   {connectors.map((connector) => {
                     const active = item.connector === connector.value
@@ -127,15 +140,19 @@ export function GroupEditor({ meta, items, onChange, errorLocation, depth = 0, o
               </div>
             )}
             {item.kind === 'group' ? (
-              <section className={`group-block${itemError ? ' invalid' : ''}`} aria-label={`条件分组 ${index + 1}`}>
+              <section
+                className={`group-block${itemError ? ' invalid' : ''}`}
+                aria-label={`${labelPrefix}条件分组 ${index + 1}`}
+              >
                 <div className="group-head">
                   <span className="group-label">分组</span>
                   <RowActions
                     index={index}
                     total={items.length}
+                    labelPrefix={labelPrefix}
                     onMove={(delta) => moveItem(index, delta)}
                     onRemove={() => removeItem(index)}
-                    removeLabel={`删除第 ${index + 1} 项分组`}
+                    removeLabel={`删除${labelPrefix}第 ${index + 1} 项分组`}
                   />
                 </div>
                 <GroupEditor
@@ -144,15 +161,16 @@ export function GroupEditor({ meta, items, onChange, errorLocation, depth = 0, o
                   onChange={(children) => replaceItem(item.id, { ...item, items: children })}
                   errorLocation={errorLocation}
                   depth={depth + 1}
+                  pathPrefix={childPrefix}
                   onRemove={() => removeItem(index)}
                 />
               </section>
             ) : (
-              <div className={`condition-row${itemError ? ' invalid' : ''}`}>
+              <div className={`condition-row${itemError || valueError ? ' invalid' : ''}`}>
                 <div className="condition-fields">
                   <div className={`field${itemError && errorLocation?.field === 'condition' ? ' has-error' : ''}`}>
                     <select
-                      aria-label={`条件 ${index + 1}`}
+                      aria-label={`${labelPrefix}条件 ${index + 1}`}
                       value={item.condition}
                       onChange={(event) => changeCondition(item, event.target.value)}
                     >
@@ -166,7 +184,7 @@ export function GroupEditor({ meta, items, onChange, errorLocation, depth = 0, o
                   </div>
                   <div className={`field${itemError && errorLocation?.field === 'operator' ? ' has-error' : ''}`}>
                     <select
-                      aria-label={`符号 ${index + 1}`}
+                      aria-label={`${labelPrefix}符号 ${index + 1}`}
                       value={item.operator}
                       disabled={!item.condition}
                       onChange={(event) => changeOperator(item, event.target.value)}
@@ -180,22 +198,29 @@ export function GroupEditor({ meta, items, onChange, errorLocation, depth = 0, o
                         ))}
                     </select>
                   </div>
-                  <div className={`field${itemError && errorLocation?.field === 'value' ? ' has-error' : ''}`}>
+                  <div
+                    className={`field${
+                      (itemError && errorLocation?.field === 'value') || valueError ? ' has-error' : ''
+                    }`}
+                  >
                     <ValueControl
                       item={valueItem(findConfig(meta, item.condition))}
                       operator={item.operator}
                       value={item.value}
                       index={index}
+                      labelPrefix={labelPrefix}
                       onChange={(next) => changeValue(item, next)}
                     />
+                    {valueError && <span className="field-error">{valueError}</span>}
                   </div>
                 </div>
                 <RowActions
                   index={index}
                   total={items.length}
+                  labelPrefix={labelPrefix}
                   onMove={(delta) => moveItem(index, delta)}
                   onRemove={() => removeItem(index)}
-                  removeLabel={`删除第 ${index + 1} 项`}
+                  removeLabel={`删除${labelPrefix}第 ${index + 1} 项`}
                 />
               </div>
             )}
@@ -219,18 +244,19 @@ export function GroupEditor({ meta, items, onChange, errorLocation, depth = 0, o
 interface RowActionsProps {
   index: number
   total: number
+  labelPrefix: string
   onMove: (delta: number) => void
   onRemove: () => void
   removeLabel: string
 }
 
-function RowActions({ index, total, onMove, onRemove, removeLabel }: RowActionsProps) {
+function RowActions({ index, total, labelPrefix, onMove, onRemove, removeLabel }: RowActionsProps) {
   return (
     <div className="row-actions">
       <button
         type="button"
         className="icon-button"
-        aria-label={`上移第 ${index + 1} 项`}
+        aria-label={`${labelPrefix}上移第 ${index + 1} 项`}
         title="上移"
         disabled={index === 0}
         onClick={() => onMove(-1)}
@@ -240,7 +266,7 @@ function RowActions({ index, total, onMove, onRemove, removeLabel }: RowActionsP
       <button
         type="button"
         className="icon-button"
-        aria-label={`下移第 ${index + 1} 项`}
+        aria-label={`${labelPrefix}下移第 ${index + 1} 项`}
         title="下移"
         disabled={index === total - 1}
         onClick={() => onMove(1)}
@@ -265,13 +291,15 @@ interface ValueControlProps {
   operator: string
   value: string
   index: number
+  labelPrefix: string
   onChange: (value: string) => void
 }
 
-function ValueControl({ item, operator, value, index, onChange }: ValueControlProps) {
+function ValueControl({ item, operator, value, index, labelPrefix, onChange }: ValueControlProps) {
+  const valueLabel = `${labelPrefix}右值 ${index + 1}`
   if (!item) {
     return (
-      <select aria-label={`右值 ${index + 1}`} value="" disabled>
+      <select aria-label={valueLabel} value="" disabled>
         <option value="">先选择条件</option>
       </select>
     )
@@ -281,7 +309,7 @@ function ValueControl({ item, operator, value, index, onChange }: ValueControlPr
     if (isSetComparison(operator)) {
       const selected = value ? value.split(',') : []
       return (
-        <div className="value-options" role="group" aria-label={`右值 ${index + 1}`}>
+        <div className="value-options" role="group" aria-label={valueLabel}>
           {item.enums.map((option) => {
             const active = selected.includes(option.value)
             return (
@@ -310,7 +338,7 @@ function ValueControl({ item, operator, value, index, onChange }: ValueControlPr
       )
     }
     return (
-      <select aria-label={`右值 ${index + 1}`} value={value} onChange={(event) => onChange(event.target.value)}>
+      <select aria-label={valueLabel} value={value} onChange={(event) => onChange(event.target.value)}>
         <option value="">请选择值</option>
         {item.enums.map((option) => (
           <option key={option.value} value={option.value}>
@@ -324,7 +352,7 @@ function ValueControl({ item, operator, value, index, onChange }: ValueControlPr
   if (item.component === 'datepicker') {
     return (
       <input
-        aria-label={`右值 ${index + 1}`}
+        aria-label={valueLabel}
         type="date"
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -335,8 +363,9 @@ function ValueControl({ item, operator, value, index, onChange }: ValueControlPr
   return (
     <span className="input-with-unit">
       <input
-        aria-label={`右值 ${index + 1}`}
+        aria-label={valueLabel}
         type="text"
+        inputMode="numeric"
         value={value}
         placeholder={isSetComparison(operator) ? '逗号分隔多个值' : '请输入值'}
         onChange={(event) => onChange(event.target.value)}

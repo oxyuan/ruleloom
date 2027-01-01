@@ -13,6 +13,7 @@ import {
   emptyComparison,
   formatTokenError,
   fromTokens,
+  hasValueFormatError,
   isComplete,
   locateTokenError,
   toTokens,
@@ -90,10 +91,13 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
     }
   }, [ruleId])
 
+  const complete = isComplete(items)
+  const localInvalid = complete && hasValueFormatError(meta, items)
+
   useEffect(() => {
-    setPreview('')
-    setPreviewError(null)
-    if (!isComplete(items)) {
+    if (!complete || localInvalid) {
+      setPreview('')
+      setPreviewError(null)
       setPreviewing(false)
       return
     }
@@ -123,13 +127,13 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [items])
+  }, [items, complete, localInvalid])
 
-  const complete = isComplete(items)
   const expression = buildExpression(meta, items, previewError?.tokenIndex)
   const errorLocation = locateTokenError(items, previewError?.tokenIndex)
-  const status = previewError ? 'error' : preview ? 'ok' : previewing || complete ? 'checking' : 'wait'
-  const statusLabel = previewError ? '需修正' : preview ? '校验通过' : previewing || complete ? '校验中' : '待完善'
+  const checking = !localInvalid && (previewing || (complete && !preview && !previewError))
+  const status = previewError || localInvalid ? 'error' : checking ? 'checking' : preview ? 'ok' : complete ? 'checking' : 'wait'
+  const statusLabel = previewError || localInvalid ? '需修正' : checking ? '校验中' : preview ? '校验通过' : '待完善'
   const dirty = initialSnapshot.current !== '' && snapshotOf(name, items) !== initialSnapshot.current
 
   useEffect(() => {
@@ -142,6 +146,12 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
       return
     }
     onBack()
+  }
+
+  function handleItemsChange(next: RuleItem[]) {
+    setPreviewError(null)
+    setFormError('')
+    setItems(next)
   }
 
   function handleNameChange(value: string) {
@@ -158,8 +168,12 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
       return
     }
     setNameError('')
-    if (!isComplete(items)) {
+    if (!complete) {
       setFormError('请先补全规则中虚线的选择项')
+      return
+    }
+    if (localInvalid) {
+      setFormError('请先修正规则中的格式错误')
       return
     }
     setSaving(true)
@@ -221,7 +235,13 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
           <button type="button" className="text-button" onClick={leave}>
             取消
           </button>
-          <button type="submit" form="rule-form" className="primary-button" disabled={saving}>
+          <button
+            type="submit"
+            form="rule-form"
+            className="primary-button"
+            disabled={saving || !complete || localInvalid}
+            title={!complete ? '请先补全规则内容' : localInvalid ? '请先修正规则中的格式错误' : undefined}
+          >
             {saving ? '保存中…' : ruleId === null ? '保存规则' : '更新规则'}
           </button>
         </div>
@@ -251,6 +271,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
             </span>
           </div>
           <ExpressionFlow tokens={expression} emptyText="添加条件后在此展示表达式" />
+          {preview && !previewError && !checking && <p className="preview-summary">{preview}</p>}
           {previewError && (
             <span className="error-line">
               <AlertCircleIcon size={14} />
@@ -264,7 +285,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
             <h3>规则结构</h3>
             <span>分组自动添加括号</span>
           </div>
-          <GroupEditor meta={meta} items={items} onChange={setItems} errorLocation={errorLocation} />
+          <GroupEditor meta={meta} items={items} onChange={handleItemsChange} errorLocation={errorLocation} />
         </section>
 
         {formError && (

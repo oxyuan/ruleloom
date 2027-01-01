@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { deleteRule, errorMessage, fetchMeta, fetchRules } from './api'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { RuleEditorPage } from './components/RuleEditorPage'
@@ -36,44 +36,72 @@ export function App() {
   const [deleting, setDeleting] = useState(false)
   const [editorDirty, setEditorDirty] = useState(false)
   const [pendingPath, setPendingPath] = useState<string | null>(null)
+  const [listQuery, setListQuery] = useState('')
+  const dirtyRef = useRef(false)
+  const pathRef = useRef(path)
+
+  const loadMeta = useCallback(() => {
+    setMetaError('')
+    fetchMeta()
+      .then((page) => {
+        setMeta(page)
+        setMetaError('')
+      })
+      .catch((error: unknown) => setMetaError(errorMessage(error)))
+  }, [])
+
+  const loadRules = useCallback(() => {
+    setRulesLoading(true)
+    setRulesError('')
+    fetchRules()
+      .then((list) => {
+        setRules(list)
+        setRulesError('')
+      })
+      .catch((error: unknown) => setRulesError(errorMessage(error)))
+      .finally(() => setRulesLoading(false))
+  }, [])
 
   useEffect(() => {
-    const onPopState = () => setPath(window.location.pathname)
+    loadMeta()
+    loadRules()
+  }, [loadMeta, loadRules])
+
+  useEffect(() => {
+    dirtyRef.current = editorDirty
+  }, [editorDirty])
+
+  useEffect(() => {
+    pathRef.current = path
+  }, [path])
+
+  useEffect(() => {
+    const onPopState = () => {
+      const target = window.location.pathname
+      if (dirtyRef.current && target !== pathRef.current) {
+        window.history.pushState({}, '', pathRef.current)
+        setPendingPath(target)
+        return
+      }
+      setPath(target)
+    }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
 
   useEffect(() => {
-    setEditorDirty(false)
-  }, [path])
+    if (!editorDirty) return
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [editorDirty])
 
   useEffect(() => {
-    let active = true
-    fetchMeta()
-      .then((page) => {
-        if (!active) return
-        setMeta(page)
-        setMetaError('')
-      })
-      .catch((error: unknown) => {
-        if (active) setMetaError(errorMessage(error))
-      })
-    fetchRules()
-      .then((list) => {
-        if (!active) return
-        setRules(list)
-        setRulesError('')
-      })
-      .catch((error: unknown) => {
-        if (active) setRulesError(errorMessage(error))
-      })
-      .finally(() => {
-        if (active) setRulesLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [])
+    setEditorDirty(false)
+  }, [path])
 
   useEffect(() => {
     if (!notice) return
@@ -139,27 +167,43 @@ export function App() {
     <div className="site">
       <header className="site-header">
         <div className="site-inner">
-          <button type="button" className="wordmark" onClick={() => requestNavigate('/')}>
+          <a
+            href="/"
+            className="wordmark"
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+              event.preventDefault()
+              requestNavigate('/')
+            }}
+          >
             <span className="wordmark-mark" aria-hidden="true">
               <BrandIcon size={14} />
             </span>
             RuleLoom
-          </button>
+          </a>
           <nav className="site-nav" aria-label="主导航">
-            <button
-              type="button"
+            <a
+              href="/"
               className={route.name === 'list' || route.name === 'edit' ? 'active' : ''}
-              onClick={() => requestNavigate('/')}
+              onClick={(event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                event.preventDefault()
+                requestNavigate('/')
+              }}
             >
               规则库
-            </button>
-            <button
-              type="button"
+            </a>
+            <a
+              href="/new"
               className={route.name === 'create' ? 'active' : ''}
-              onClick={() => requestNavigate('/new')}
+              onClick={(event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                event.preventDefault()
+                requestNavigate('/new')
+              }}
             >
               新建规则
-            </button>
+            </a>
           </nav>
         </div>
       </header>
@@ -177,7 +221,10 @@ export function App() {
         {metaError && (
           <p className="error-banner" role="alert">
             <AlertCircleIcon size={16} />
-            加载规则元数据失败：{metaError}
+            <span>加载规则元数据失败：{metaError}</span>
+            <button type="button" className="text-button banner-action" onClick={loadMeta}>
+              重试
+            </button>
           </p>
         )}
 
@@ -187,9 +234,12 @@ export function App() {
             rules={rules}
             loading={rulesLoading}
             error={rulesError}
+            query={listQuery}
+            onQueryChange={setListQuery}
             onCreate={() => navigate('/new')}
             onEdit={(rule) => navigate(`/rules/${rule.id}/edit`)}
             onDelete={setPendingDelete}
+            onRetry={loadRules}
           />
         )}
         {route.name === 'create' &&
