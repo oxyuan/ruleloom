@@ -1,47 +1,42 @@
 import { useEffect, useState } from 'react'
-import {
-  ApiError,
-  createRule,
-  deleteRule,
-  errorMessage,
-  fetchMeta,
-  fetchRules,
-  previewRule,
-  updateRule,
-} from './api'
-import { BuilderPanel } from './components/BuilderPanel'
-import { RuleList } from './components/RuleList'
+import { deleteRule, errorMessage, fetchMeta, fetchRules } from './api'
+import { RuleEditorPage } from './components/RuleEditorPage'
+import { RuleListPage } from './components/RuleListPage'
 import { AlertCircleIcon, BrandIcon, CheckCircleIcon } from './components/icons'
-import {
-  emptyComparison,
-  fromTokens,
-  isComplete,
-  toTokens,
-  type BuilderPart,
-} from './ruleModel'
-import type { MetaPage, RulePayload, RuleRecord } from './types'
+import type { MetaPage, RuleRecord } from './types'
 
-interface PreviewError {
-  message: string
-  tokenIndex?: number
+type Route =
+  | { name: 'list' }
+  | { name: 'create' }
+  | { name: 'edit'; id: number }
+  | { name: 'notfound' }
+
+function parseRoute(pathname: string): Route {
+  const path = pathname.replace(/\/+$/, '') || '/'
+  if (path === '/') return { name: 'list' }
+  if (path === '/new') return { name: 'create' }
+  const match = /^\/rules\/(\d+)\/edit$/.exec(path)
+  if (match) {
+    const id = Number(match[1])
+    if (Number.isInteger(id) && id > 0) return { name: 'edit', id }
+  }
+  return { name: 'notfound' }
 }
 
 export function App() {
+  const [path, setPath] = useState(() => window.location.pathname)
   const [meta, setMeta] = useState<MetaPage | null>(null)
   const [metaError, setMetaError] = useState('')
   const [rules, setRules] = useState<RuleRecord[]>([])
   const [rulesError, setRulesError] = useState('')
   const [rulesLoading, setRulesLoading] = useState(true)
-  const [name, setName] = useState('')
-  const [nameError, setNameError] = useState('')
-  const [parts, setParts] = useState<BuilderPart[]>(() => [emptyComparison()])
-  const [editingId, setEditingId] = useState<number | null>(null)
-  const [saving, setSaving] = useState(false)
-  const [formError, setFormError] = useState('')
-  const [preview, setPreview] = useState('')
-  const [previewError, setPreviewError] = useState<PreviewError | null>(null)
-  const [previewPending, setPreviewPending] = useState(false)
   const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    const onPopState = () => setPath(window.location.pathname)
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -72,127 +67,27 @@ export function App() {
   }, [])
 
   useEffect(() => {
-    if (!meta) return
-    setPreview('')
-    setPreviewError(null)
-    if (!isComplete(parts)) {
-      setPreviewPending(false)
-      return
-    }
-    const controller = new AbortController()
-    const tokens = toTokens(parts)
-    setPreviewPending(true)
-    const timer = window.setTimeout(() => {
-      previewRule(tokens, controller.signal)
-        .then((result) => {
-          if (controller.signal.aborted) return
-          setPreview(result.description)
-          setPreviewError(null)
-        })
-        .catch((error: unknown) => {
-          if (controller.signal.aborted) return
-          setPreview('')
-          setPreviewError({
-            message: errorMessage(error),
-            tokenIndex: error instanceof ApiError ? error.tokenIndex : undefined,
-          })
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setPreviewPending(false)
-        })
-    }, 220)
-    return () => {
-      window.clearTimeout(timer)
-      controller.abort()
-    }
-  }, [meta, parts])
-
-  useEffect(() => {
     if (!notice) return
     const timer = window.setTimeout(() => setNotice(''), 3600)
     return () => window.clearTimeout(timer)
   }, [notice])
 
-  function resetBuilder() {
-    setName('')
-    setNameError('')
-    setParts([emptyComparison()])
-    setEditingId(null)
-    setFormError('')
-    setPreview('')
-    setPreviewError(null)
-    setPreviewPending(false)
-  }
-
-  function handleNameChange(value: string) {
-    setName(value)
-    if (nameError) setNameError('')
-  }
-
-  function handleReset() {
-    resetBuilder()
-    setNotice('')
-  }
-
-  async function handleSave() {
-    setFormError('')
-    setNotice('')
-    const trimmedName = name.trim()
-    if (!trimmedName) {
-      setNameError('请输入规则名称')
-      return
+  function navigate(to: string, replace = false) {
+    if (replace) {
+      window.history.replaceState({}, '', to)
+    } else {
+      window.history.pushState({}, '', to)
     }
-    setNameError('')
-    if (!isComplete(parts)) {
-      setFormError('请先补全规则中的占位项，虚线标记处仍需选择或填写')
-      return
-    }
-    setSaving(true)
-    try {
-      const payload: RulePayload = { name: trimmedName, tokens: toTokens(parts) }
-      if (editingId === null) {
-        const created = await createRule(payload)
-        setRules((current) => [created, ...current])
-        setNotice(`规则「${created.name}」已保存`)
-      } else {
-        const updated = await updateRule(editingId, payload)
-        setRules((current) => current.map((rule) => (rule.id === updated.id ? updated : rule)))
-        setNotice(`规则「${updated.name}」已更新`)
-      }
-      resetBuilder()
-    } catch (error: unknown) {
-      if (error instanceof ApiError && error.status === 400) {
-        setPreview('')
-        setPreviewError({ message: error.message, tokenIndex: error.tokenIndex })
-      } else {
-        setFormError(errorMessage(error))
-      }
-    } finally {
-      setSaving(false)
-    }
+    setPath(to)
+    window.scrollTo({ top: 0 })
   }
 
-  function startEdit(rule: RuleRecord) {
-    const parsed = fromTokens(rule.tokens)
-    if (!parsed || parsed.length === 0) {
-      setRulesError(`规则 #${rule.id} 的结构无法解析`)
-      return
-    }
-    setEditingId(rule.id)
-    setName(rule.name)
-    setNameError('')
-    setParts(parsed)
-    setFormError('')
-    setPreview('')
-    setPreviewError(null)
-    setRulesError('')
-    setNotice('')
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-
-  function cancelEdit() {
-    resetBuilder()
-    setNotice('')
+  function handleSaved(rule: RuleRecord, created: boolean) {
+    setRules((current) =>
+      created ? [rule, ...current] : current.map((item) => (item.id === rule.id ? rule : item)),
+    )
+    setNotice(created ? `规则「${rule.name}」已保存` : `规则「${rule.name}」已更新`)
+    navigate('/', true)
   }
 
   async function handleDelete(rule: RuleRecord) {
@@ -202,14 +97,13 @@ export function App() {
     try {
       await deleteRule(rule.id)
       setRules((current) => current.filter((item) => item.id !== rule.id))
-      if (editingId === rule.id) {
-        resetBuilder()
-      }
       setNotice(`规则「${rule.name}」已删除`)
     } catch (error: unknown) {
       setRulesError(errorMessage(error))
     }
   }
+
+  const route = parseRoute(path)
 
   return (
     <div className="app-shell">
@@ -245,41 +139,55 @@ export function App() {
         </p>
       )}
 
-      <main className="workspace">
-        {meta ? (
-          <BuilderPanel
+      <main>
+        {route.name === 'list' && (
+          <RuleListPage
             meta={meta}
-            name={name}
-            nameError={nameError}
-            onNameChange={handleNameChange}
-            parts={parts}
-            onPartsChange={setParts}
-            editingId={editingId}
-            saving={saving}
-            previewing={previewPending}
-            formError={formError}
-            preview={preview}
-            previewError={previewError}
-            onSave={handleSave}
-            onCancelEdit={cancelEdit}
-            onReset={handleReset}
+            rules={rules}
+            loading={rulesLoading}
+            error={rulesError}
+            onCreate={() => navigate('/new')}
+            onEdit={(rule) => navigate(`/rules/${rule.id}/edit`)}
+            onDelete={handleDelete}
           />
-        ) : (
-          !metaError && (
-            <section className="card">
-              <p className="empty-hint">正在加载规则元数据…</p>
-            </section>
-          )
         )}
-        <RuleList
-          rules={rules}
-          loading={rulesLoading}
-          error={rulesError}
-          meta={meta}
-          editingId={editingId}
-          onEdit={startEdit}
-          onDelete={handleDelete}
-        />
+        {route.name === 'create' &&
+          (meta ? (
+            <RuleEditorPage
+              key="create"
+              meta={meta}
+              ruleId={null}
+              onSaved={handleSaved}
+              onBack={() => navigate('/', true)}
+            />
+          ) : (
+            <div className="card">
+              <p className="empty-hint">{metaError ? '规则元数据不可用，无法创建规则。' : '正在加载规则元数据…'}</p>
+            </div>
+          ))}
+        {route.name === 'edit' &&
+          (meta ? (
+            <RuleEditorPage
+              key={`edit-${route.id}`}
+              meta={meta}
+              ruleId={route.id}
+              onSaved={handleSaved}
+              onBack={() => navigate('/', true)}
+            />
+          ) : (
+            <div className="card">
+              <p className="empty-hint">{metaError ? '规则元数据不可用，无法编辑规则。' : '正在加载规则元数据…'}</p>
+            </div>
+          ))}
+        {route.name === 'notfound' && (
+          <div className="card notfound-card">
+            <h2>页面不存在</h2>
+            <p className="muted">当前地址没有对应的页面。</p>
+            <button type="button" className="secondary-button" onClick={() => navigate('/', true)}>
+              返回规则列表
+            </button>
+          </div>
+        )}
       </main>
     </div>
   )

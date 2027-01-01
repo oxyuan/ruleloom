@@ -59,6 +59,10 @@ export function fetchRules(): Promise<RuleRecord[]> {
   return request<RuleRecord[]>('/api/rules')
 }
 
+export function fetchRule(id: number): Promise<RuleRecord> {
+  return request<RuleRecord>(`/api/rules/${id}`)
+}
+
 export function createRule(payload: RulePayload): Promise<RuleRecord> {
   return request<RuleRecord>('/api/rules', {
     method: 'POST',

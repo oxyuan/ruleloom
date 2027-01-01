@@ -1,31 +1,29 @@
 import type { MetaPage, RuleRecord } from '../types'
 import { annotateTokens } from '../ruleModel'
-import { AlertCircleIcon, LayersIcon, PencilIcon, TrashIcon } from './icons'
+import { AlertCircleIcon, LayersIcon, PencilIcon, PlusIcon, TrashIcon } from './icons'
 
 interface Props {
+  meta: MetaPage | null
   rules: RuleRecord[]
   loading: boolean
   error: string
-  meta: MetaPage | null
-  editingId: number | null
+  onCreate: () => void
   onEdit: (rule: RuleRecord) => void
   onDelete: (rule: RuleRecord) => void
 }
 
-export function RuleList({ rules, loading, error, meta, editingId, onEdit, onDelete }: Props) {
+export function RuleListPage({ meta, rules, loading, error, onCreate, onEdit, onDelete }: Props) {
   return (
-    <section className="card rules-panel">
-      <div className="card-head">
-        <div className="card-title">
-          <span className="section-icon">
-            <LayersIcon size={18} />
-          </span>
-          <div>
-            <h2>已保存规则</h2>
-            <p className="muted">持久化在本地 SQLite，可随时编辑或删除</p>
-          </div>
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <h2 className="page-title">规则列表</h2>
+          <p className="page-desc">共 {rules.length} 条规则，保存在本地 SQLite</p>
         </div>
-        <span className="count-badge">{rules.length} 条</span>
+        <button type="button" className="primary-button" onClick={onCreate}>
+          <PlusIcon size={16} />
+          新建规则
+        </button>
       </div>
 
       {error && (
@@ -36,23 +34,28 @@ export function RuleList({ rules, loading, error, meta, editingId, onEdit, onDel
       )}
 
       {loading ? (
-        <p className="empty-hint">正在读取规则…</p>
+        <div className="card">
+          <p className="empty-hint">正在读取规则…</p>
+        </div>
       ) : rules.length === 0 ? (
-        <div className="empty-state">
+        <div className="empty-state list-empty">
           <span className="empty-state-icon">
-            <LayersIcon size={20} />
+            <LayersIcon size={22} />
           </span>
-          <p>还没有保存的规则</p>
-          <span>在左侧组合条件并保存，规则会出现在这里</span>
+          <p>还没有规则</p>
+          <span>新建第一条规则，组合条件、符号与右值并保存到本地规则库</span>
+          <button type="button" className="primary-button" onClick={onCreate}>
+            <PlusIcon size={16} />
+            新建规则
+          </button>
         </div>
       ) : (
-        <ul className="rule-list">
+        <ul className="rule-grid">
           {rules.map((rule) => {
             const labels = annotateTokens(meta, rule.tokens)
-            const editing = editingId === rule.id
             return (
-              <li key={rule.id} className={`rule-item${editing ? ' editing' : ''}`}>
-                <div className="rule-header">
+              <li key={rule.id} className="rule-card">
+                <div className="rule-card-head">
                   <h3>{rule.name}</h3>
                   <span className="rule-id">#{rule.id}</span>
                 </div>
@@ -64,17 +67,12 @@ export function RuleList({ rules, loading, error, meta, editingId, onEdit, onDel
                     </span>
                   ))}
                 </div>
-                <div className="rule-footer">
+                <div className="rule-card-foot">
                   <span className="rule-time">更新于 {formatTime(rule.updatedAt)}</span>
                   <div className="rule-actions">
-                    <button
-                      type="button"
-                      className="action-button"
-                      disabled={editing}
-                      onClick={() => onEdit(rule)}
-                    >
+                    <button type="button" className="action-button" onClick={() => onEdit(rule)}>
                       <PencilIcon size={13} />
-                      {editing ? '编辑中' : '编辑'}
+                      编辑
                     </button>
                     <button type="button" className="action-button danger" onClick={() => onDelete(rule)}>
                       <TrashIcon size={13} />
@@ -87,7 +85,7 @@ export function RuleList({ rules, loading, error, meta, editingId, onEdit, onDel
           })}
         </ul>
       )}
-    </section>
+    </div>
   )
 }
 

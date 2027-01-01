@@ -1,79 +1,145 @@
-import type { MetaConfig, MetaItem, MetaPage, Option, Token, TokenKind } from './types'
+import type { Connector, MetaConfig, MetaItem, MetaPage, Option, Token, TokenKind } from './types'
 
-export interface ComparisonPart {
+export interface ComparisonItem {
   id: string
+  connector: string
   kind: 'comparison'
   condition: string
   operator: string
   value: string
 }
 
-export interface ConnectorPart {
+export interface GroupItem {
   id: string
-  kind: 'connector'
-  operator: string
+  connector: string
+  kind: 'group'
+  items: RuleItem[]
 }
 
-export type BuilderPart = ComparisonPart | ConnectorPart
+export type RuleItem = ComparisonItem | GroupItem
 
 let seed = 0
 
 function newId(): string {
   seed += 1
-  return `part-${seed}`
+  return `item-${seed}`
 }
 
-export function emptyComparison(): ComparisonPart {
-  return { id: newId(), kind: 'comparison', condition: '', operator: '', value: '' }
+export function emptyComparison(connector = '1'): ComparisonItem {
+  return { id: newId(), connector, kind: 'comparison', condition: '', operator: '', value: '' }
 }
 
-export function emptyConnector(operator: string): ConnectorPart {
-  return { id: newId(), kind: 'connector', operator }
+export function emptyGroup(connector = '1'): GroupItem {
+  return { id: newId(), connector, kind: 'group', items: [emptyComparison()] }
 }
 
-export function toTokens(parts: BuilderPart[]): Token[] {
-  const tokens: Token[] = []
-  for (const part of parts) {
-    if (part.kind === 'connector') {
-      tokens.push({ kind: 'operator', value: part.operator })
-    } else {
-      tokens.push(
-        { kind: 'condition', value: part.condition },
-        { kind: 'operator', value: part.operator },
-        { kind: 'value', value: part.value },
-      )
-    }
+export function logicalConnectors(meta: MetaPage | null): Connector[] {
+  const connectors = meta?.connectors.filter((item) => item.value === '1' || item.value === '2') ?? []
+  if (connectors.length > 0) {
+    return connectors
   }
+  return [
+    { kind: 'operator', value: '1', label: '且' },
+    { kind: 'operator', value: '2', label: '或' },
+  ]
+}
+
+export function toTokens(items: RuleItem[]): Token[] {
+  const tokens: Token[] = []
+  items.forEach((item, index) => {
+    if (index > 0) {
+      tokens.push({ kind: 'operator', value: item.connector === '2' ? '2' : '1' })
+    }
+    if (item.kind === 'comparison') {
+      tokens.push(
+        { kind: 'condition', value: item.condition },
+        { kind: 'operator', value: item.operator },
+        { kind: 'value', value: item.value },
+      )
+      return
+    }
+    tokens.push({ kind: 'operator', value: '3' })
+    tokens.push(...toTokens(item.items))
+    tokens.push({ kind: 'operator', value: '4' })
+  })
   return tokens
 }
 
-export function fromTokens(tokens: Token[]): BuilderPart[] | null {
-  const parts: BuilderPart[] = []
-  let index = 0
-  while (index < tokens.length) {
+interface ParseResult {
+  items: RuleItem[]
+  next: number
+}
+
+function parseSequence(tokens: Token[], start: number, nested: boolean): ParseResult | null {
+  const items: RuleItem[] = []
+  let index = start
+  let pendingConnector = '1'
+  while (true) {
+    if (index >= tokens.length) {
+      if (nested || items.length === 0) return null
+      return { items, next: index }
+    }
     const token = tokens[index]
-    if (
-      token.kind === 'condition' &&
-      index + 2 < tokens.length &&
-      tokens[index + 1].kind === 'operator' &&
-      tokens[index + 2].kind === 'value'
-    ) {
-      parts.push({
+    if (nested && token.kind === 'operator' && token.value === '4') {
+      if (items.length === 0) return null
+      return { items, next: index }
+    }
+    let item: RuleItem
+    if (token.kind === 'condition') {
+      const operator = tokens[index + 1]
+      const value = tokens[index + 2]
+      if (!operator || !value || operator.kind !== 'operator' || value.kind !== 'value') return null
+      if (operator.value === '1' || operator.value === '2' || operator.value === '3' || operator.value === '4') {
+        return null
+      }
+      item = {
         id: newId(),
+        connector: items.length === 0 ? '1' : pendingConnector,
         kind: 'comparison',
         condition: token.value,
-        operator: tokens[index + 1].value,
-        value: tokens[index + 2].value,
-      })
+        operator: operator.value,
+        value: value.value,
+      }
       index += 3
-    } else if (token.kind === 'operator') {
-      parts.push({ id: newId(), kind: 'connector', operator: token.value })
-      index += 1
+    } else if (token.kind === 'operator' && token.value === '3') {
+      const inner = parseSequence(tokens, index + 1, true)
+      if (!inner) return null
+      const close = tokens[inner.next]
+      if (!close || close.kind !== 'operator' || close.value !== '4') return null
+      item = {
+        id: newId(),
+        connector: items.length === 0 ? '1' : pendingConnector,
+        kind: 'group',
+        items: inner.items,
+      }
+      index = inner.next + 1
     } else {
       return null
     }
+    items.push(item)
+    if (index >= tokens.length) {
+      if (nested) return null
+      return { items, next: index }
+    }
+    const next = tokens[index]
+    if (next.kind === 'operator' && (next.value === '1' || next.value === '2')) {
+      pendingConnector = next.value
+      index += 1
+      if (index >= tokens.length) return null
+      continue
+    }
+    if (nested && next.kind === 'operator' && next.value === '4') {
+      return { items, next: index }
+    }
+    return null
   }
-  return parts
+}
+
+export function fromTokens(tokens: Token[]): RuleItem[] | null {
+  if (tokens.length === 0) return []
+  const result = parseSequence(tokens, 0, false)
+  if (!result || result.next !== tokens.length || result.items.length === 0) return null
+  return result.items
 }
 
 export function findConfig(meta: MetaPage | null, code: string): MetaConfig | undefined {
@@ -96,20 +162,69 @@ export function isSetComparison(operator: string): boolean {
   return operator === '11' || operator === '13' || operator === '14'
 }
 
-export function isComplete(parts: BuilderPart[]): boolean {
-  const comparisons = parts.filter((part): part is ComparisonPart => part.kind === 'comparison')
-  return (
-    comparisons.length > 0 &&
-    comparisons.every((part) => part.condition !== '' && part.operator !== '' && part.value.trim() !== '')
-  )
+export function isComplete(items: RuleItem[]): boolean {
+  if (items.length === 0) return false
+  return items.every((item) => {
+    if (item.kind === 'comparison') {
+      return item.condition !== '' && item.operator !== '' && item.value.trim() !== ''
+    }
+    return item.items.length > 0 && isComplete(item.items)
+  })
 }
 
-export function tokenOffset(parts: BuilderPart[], partIndex: number): number {
+export interface ErrorLocation {
+  itemId: string
+  field?: 'condition' | 'operator' | 'value'
+}
+
+export function locateTokenError(items: RuleItem[], tokenIndex?: number): ErrorLocation | null {
+  if (tokenIndex === undefined || tokenIndex < 0) return null
   let offset = 0
-  for (let index = 0; index < partIndex; index += 1) {
-    offset += parts[index].kind === 'comparison' ? 3 : 1
+  let found: ErrorLocation | null = null
+
+  function walk(list: RuleItem[]) {
+    for (let index = 0; index < list.length && !found; index += 1) {
+      const item = list[index]
+      if (index > 0) {
+        if (offset === tokenIndex) {
+          found = { itemId: item.id }
+          return
+        }
+        offset += 1
+      }
+      if (item.kind === 'comparison') {
+        if (offset === tokenIndex) {
+          found = { itemId: item.id, field: 'condition' }
+          return
+        }
+        if (offset + 1 === tokenIndex) {
+          found = { itemId: item.id, field: 'operator' }
+          return
+        }
+        if (offset + 2 === tokenIndex) {
+          found = { itemId: item.id, field: 'value' }
+          return
+        }
+        offset += 3
+        continue
+      }
+      if (offset === tokenIndex) {
+        found = { itemId: item.id }
+        return
+      }
+      offset += 1
+      walk(item.items)
+      if (found) return
+      if (offset === tokenIndex) {
+        found = { itemId: item.id }
+        return
+      }
+      offset += 1
+    }
   }
-  return offset
+
+  walk(items)
+  return found
 }
 
 export type ExpressionKind = TokenKind | 'connector'
@@ -144,9 +259,17 @@ function valuePlaceholder(item: MetaItem | undefined): string {
   return '填写右值'
 }
 
+function connectorFallback(value: string): string {
+  if (value === '1') return '且'
+  if (value === '2') return '或'
+  if (value === '3') return '（'
+  if (value === '4') return '）'
+  return value
+}
+
 export function buildExpression(
   meta: MetaPage | null,
-  parts: BuilderPart[],
+  items: RuleItem[],
   errorTokenIndex?: number,
 ): ExpressionToken[] {
   const expression: ExpressionToken[] = []
@@ -157,45 +280,55 @@ export function buildExpression(
     return missing ? 'missing' : 'filled'
   }
 
-  for (const part of parts) {
-    if (part.kind === 'connector') {
-      const connector = meta?.connectors.find((item) => item.value === part.operator)
-      expression.push({
-        key: part.id,
-        kind: 'connector',
-        text: connector?.label ?? `连接符 ${part.operator}`,
-        state: errorTokenIndex === offset ? 'error' : 'filled',
-      })
-      offset += 1
-      continue
-    }
-
-    const config = findConfig(meta, part.condition)
+  function pushConnector(value: string) {
+    const connector = meta?.connectors.find((item) => item.value === value)
     expression.push({
-      key: `${part.id}-condition`,
-      kind: 'condition',
-      text: config?.label ?? (part.condition ? `条件 ${part.condition}` : '选择条件'),
-      state: stateAt(offset, part.condition === ''),
+      key: `token-${offset}`,
+      kind: 'connector',
+      text: connector?.label ?? connectorFallback(value),
+      state: stateAt(offset, false),
     })
-
-    const operator = operatorOptions(config).find((option) => option.value === part.operator)
-    expression.push({
-      key: `${part.id}-operator`,
-      kind: 'operator',
-      text: operator?.label ?? (part.operator ? `操作符 ${part.operator}` : '选择符号'),
-      state: stateAt(offset + 1, part.operator === ''),
-    })
-
-    const item = valueItem(config)
-    const missingValue = part.value.trim() === ''
-    expression.push({
-      key: `${part.id}-value`,
-      kind: 'value',
-      text: missingValue ? valuePlaceholder(item) : formatValue(item, part.value),
-      state: stateAt(offset + 2, missingValue),
-    })
-    offset += 3
+    offset += 1
   }
+
+  function walk(list: RuleItem[]) {
+    list.forEach((item, index) => {
+      if (index > 0) {
+        pushConnector(item.connector)
+      }
+      if (item.kind === 'group') {
+        pushConnector('3')
+        walk(item.items)
+        pushConnector('4')
+        return
+      }
+      const config = findConfig(meta, item.condition)
+      expression.push({
+        key: `${item.id}-condition`,
+        kind: 'condition',
+        text: config?.label ?? (item.condition ? `条件 ${item.condition}` : '选择条件'),
+        state: stateAt(offset, item.condition === ''),
+      })
+      const operator = operatorOptions(config).find((option) => option.value === item.operator)
+      expression.push({
+        key: `${item.id}-operator`,
+        kind: 'operator',
+        text: operator?.label ?? (item.operator ? `操作符 ${item.operator}` : '选择符号'),
+        state: stateAt(offset + 1, item.operator === ''),
+      })
+      const definition = valueItem(config)
+      const missingValue = item.value.trim() === ''
+      expression.push({
+        key: `${item.id}-value`,
+        kind: 'value',
+        text: missingValue ? valuePlaceholder(definition) : formatValue(definition, item.value),
+        state: stateAt(offset + 2, missingValue),
+      })
+      offset += 3
+    })
+  }
+
+  walk(items)
   return expression
 }
 
@@ -226,18 +359,6 @@ export function annotateTokens(meta: MetaPage | null, tokens: Token[]): TokenLab
     labels.push({ kind: 'value', text: formatValue(valueItem(conditionConfig), token.value) })
   }
   return labels
-}
-
-export function connectorText(connector: { value: string; label: string }): string {
-  if (connector.value === '3') return '（ 左括号'
-  if (connector.value === '4') return '） 右括号'
-  return connector.label
-}
-
-export function connectorActionLabel(connector: { value: string; label: string }): string {
-  if (connector.value === '3') return '左括号'
-  if (connector.value === '4') return '右括号'
-  return connector.label
 }
 
 export function formatTokenError(message: string, tokenIndex?: number): string {
