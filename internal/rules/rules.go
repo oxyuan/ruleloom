@@ -53,6 +53,14 @@ func LoadFile(path string) (*Loaded, error) {
 	if err != nil {
 		return nil, fmt.Errorf("读取规则配置失败: %w", err)
 	}
+	configs, err := Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	return Build(configs)
+}
+
+func Parse(raw []byte) ([]Config, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var configs []Config
@@ -60,9 +68,9 @@ func LoadFile(path string) (*Loaded, error) {
 		return nil, fmt.Errorf("解析规则配置失败: %w", err)
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("解析规则配置失败: 文件只能包含一个 JSON 数组")
+		return nil, fmt.Errorf("解析规则配置失败: 只能包含一个 JSON 数组")
 	}
-	return Build(configs)
+	return configs, nil
 }
 
 func Build(configs []Config) (*Loaded, error) {

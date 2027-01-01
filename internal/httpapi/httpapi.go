@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oxyuan/ruleforge"
@@ -31,13 +33,17 @@ type scopeState struct {
 	fields  []rules.Field
 }
 
-type Server struct {
-	store       *store.Store
+type configState struct {
 	scopes      []scopeState
 	scopeIndex  map[string]int
-	staticDir   string
 	metaPayload metaResponse
-	metaErr     error
+}
+
+type Server struct {
+	store     *store.Store
+	staticDir string
+	mu        sync.RWMutex
+	config    *configState
 }
 
 type ruleRequest struct {
@@ -99,40 +105,20 @@ type matchResponse struct {
 	CreatedAt       string            `json:"createdAt"`
 }
 
-func NewHandler(st *store.Store, loaded *rules.Loaded, staticDir string) http.Handler {
-	loadedScopes := loaded.Scopes()
-	server := &Server{
-		store:      st,
-		scopes:     make([]scopeState, 0, len(loadedScopes)),
-		scopeIndex: make(map[string]int, len(loadedScopes)),
-		staticDir:  staticDir,
+func NewHandler(st *store.Store, staticDir string) (http.Handler, error) {
+	raw, err := st.GetConfig(context.Background())
+	if err != nil {
+		return nil, err
 	}
-	scopeMetas := make([]scopeMetaResponse, 0, len(loadedScopes))
-	for _, scope := range loadedScopes {
-		name := string(scope.Name)
-		page, err := scope.Runtime.PageForScope(scope.Name)
-		if err == nil && len(page.Configs) == 0 {
-			err = fmt.Errorf("作用域没有可用条件: %s", name)
-		}
-		if err != nil && server.metaErr == nil {
-			server.metaErr = err
-		}
-		server.scopeIndex[name] = len(server.scopes)
-		server.scopes = append(server.scopes, scopeState{
-			value:   name,
-			runtime: scope.Runtime,
-			fields:  scope.Fields,
-		})
-		scopeMetas = append(scopeMetas, scopeMetaResponse{
-			Value:      name,
-			ConfigList: page.Configs,
-			Connectors: page.Connectors,
-			DataFields: scope.Fields,
-		})
+	state, err := parseConfigState(raw)
+	if err != nil {
+		return nil, err
 	}
-	server.metaPayload = metaResponse{Scopes: scopeMetas}
+	server := &Server{store: st, staticDir: staticDir, config: state}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/meta", server.handleMeta)
+	mux.HandleFunc("GET /api/config", server.handleGetConfig)
+	mux.HandleFunc("PUT /api/config", server.handleSaveConfig)
 	mux.HandleFunc("POST /api/preview", server.handlePreview)
 	mux.HandleFunc("GET /api/rules", server.handleListRules)
 	mux.HandleFunc("POST /api/rules", server.handleCreateRule)
@@ -144,15 +130,101 @@ func NewHandler(st *store.Store, loaded *rules.Loaded, staticDir string) http.Ha
 	mux.HandleFunc("GET /api/matches/{id}", server.handleGetMatch)
 	mux.HandleFunc("/api/", server.handleAPINotFound)
 	mux.HandleFunc("/", server.handleStatic)
-	return mux
+	return mux, nil
+}
+
+func parseConfigState(raw string) (*configState, error) {
+	configs, err := rules.Parse([]byte(raw))
+	if err != nil {
+		return nil, err
+	}
+	loaded, err := rules.Build(configs)
+	if err != nil {
+		return nil, err
+	}
+	return buildConfigState(loaded)
+}
+
+func buildConfigState(loaded *rules.Loaded) (*configState, error) {
+	loadedScopes := loaded.Scopes()
+	state := &configState{
+		scopes:     make([]scopeState, 0, len(loadedScopes)),
+		scopeIndex: make(map[string]int, len(loadedScopes)),
+	}
+	scopeMetas := make([]scopeMetaResponse, 0, len(loadedScopes))
+	for _, scope := range loadedScopes {
+		name := string(scope.Name)
+		page, err := scope.Runtime.PageForScope(scope.Name)
+		if err != nil {
+			return nil, err
+		}
+		if len(page.Configs) == 0 {
+			return nil, fmt.Errorf("作用域没有可用条件: %s", name)
+		}
+		state.scopeIndex[name] = len(state.scopes)
+		state.scopes = append(state.scopes, scopeState{
+			value:   name,
+			runtime: scope.Runtime,
+			fields:  scope.Fields,
+		})
+		scopeMetas = append(scopeMetas, scopeMetaResponse{
+			Value:      name,
+			ConfigList: page.Configs,
+			Connectors: page.Connectors,
+			DataFields: scope.Fields,
+		})
+	}
+	state.metaPayload = metaResponse{Scopes: scopeMetas}
+	return state, nil
+}
+
+func (s *Server) currentConfig() *configState {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.config
 }
 
 func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {
-	if s.metaErr != nil {
-		writeError(w, http.StatusInternalServerError, s.metaErr.Error())
+	writeJSON(w, http.StatusOK, s.currentConfig().metaPayload)
+}
+
+func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
+	raw, err := s.store.GetConfig(r.Context())
+	if err != nil {
+		s.internalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.metaPayload)
+	writeRawJSON(w, http.StatusOK, []byte(raw))
+}
+
+func (s *Server) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			writeError(w, http.StatusRequestEntityTooLarge, "请求体过大")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "读取配置失败: "+err.Error())
+		return
+	}
+	state, err := parseConfigState(string(raw))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.mu.Lock()
+	err = s.store.SaveConfig(r.Context(), string(raw))
+	if err == nil {
+		s.config = state
+	}
+	s.mu.Unlock()
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	writeRawJSON(w, http.StatusOK, raw)
 }
 
 func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
@@ -163,7 +235,8 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	scope, ok := s.lookupScope(w, req.Scope)
+	state := s.currentConfig()
+	scope, ok := s.lookupScope(w, state, req.Scope)
 	if !ok {
 		return
 	}
@@ -181,9 +254,10 @@ func (s *Server) handleListRules(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	state := s.currentConfig()
 	result := make([]ruleResponse, 0, len(records))
 	for _, record := range records {
-		result = append(result, s.toResponse(record))
+		result = append(result, toResponse(state, record))
 	}
 	writeJSON(w, http.StatusOK, result)
 }
@@ -193,7 +267,8 @@ func (s *Server) handleCreateRule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	scope, ok := s.lookupScope(w, req.Scope)
+	state := s.currentConfig()
+	scope, ok := s.lookupScope(w, state, req.Scope)
 	if !ok {
 		return
 	}
@@ -207,7 +282,7 @@ func (s *Server) handleCreateRule(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, s.toResponse(created))
+	writeJSON(w, http.StatusCreated, toResponse(state, created))
 }
 
 func (s *Server) handleGetRule(w http.ResponseWriter, r *http.Request) {
@@ -224,7 +299,7 @@ func (s *Server) handleGetRule(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.toResponse(record))
+	writeJSON(w, http.StatusOK, toResponse(s.currentConfig(), record))
 }
 
 func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request) {
@@ -236,6 +311,7 @@ func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	state := s.currentConfig()
 	existing, err := s.store.Get(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, store.ErrNotFound.Error())
@@ -250,7 +326,7 @@ func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "规则作用域不可修改")
 		return
 	}
-	scope, ok := s.lookupScope(w, scopeName)
+	scope, ok := s.lookupScope(w, state, scopeName)
 	if !ok {
 		return
 	}
@@ -272,7 +348,7 @@ func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.toResponse(updated))
+	writeJSON(w, http.StatusOK, toResponse(state, updated))
 }
 
 func (s *Server) handleDeleteRule(w http.ResponseWriter, r *http.Request) {
@@ -310,7 +386,8 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	scope, ok := s.lookupScope(w, record.Document.Scope)
+	state := s.currentConfig()
+	scope, ok := s.lookupScope(w, state, record.Document.Scope)
 	if !ok {
 		return
 	}
@@ -541,21 +618,21 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, index)
 }
 
-func (s *Server) scope(name string) (scopeState, bool) {
-	index, ok := s.scopeIndex[name]
+func (c *configState) scope(name string) (scopeState, bool) {
+	index, ok := c.scopeIndex[name]
 	if !ok {
 		return scopeState{}, false
 	}
-	return s.scopes[index], true
+	return c.scopes[index], true
 }
 
-func (s *Server) lookupScope(w http.ResponseWriter, name string) (scopeState, bool) {
+func (s *Server) lookupScope(w http.ResponseWriter, state *configState, name string) (scopeState, bool) {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		writeError(w, http.StatusBadRequest, "缺少作用域 scope")
 		return scopeState{}, false
 	}
-	scope, ok := s.scope(trimmed)
+	scope, ok := state.scope(trimmed)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "未知作用域: "+trimmed)
 		return scopeState{}, false
@@ -589,14 +666,14 @@ func (s *Server) buildDocument(scope scopeState, tokens []rule.Token) (rule.Docu
 	return doc, nil
 }
 
-func (s *Server) toResponse(record store.Rule) ruleResponse {
+func toResponse(state *configState, record store.Rule) ruleResponse {
 	tokens := record.Document.Tokens
 	if tokens == nil {
 		tokens = []rule.Token{}
 	}
 	scopeName := record.Document.Scope
 	description := ""
-	if scope, ok := s.scope(scopeName); ok {
+	if scope, ok := state.scope(scopeName); ok {
 		description = render.Describe(scope.runtime.Engine(), tokens)
 	}
 	return ruleResponse{
@@ -662,6 +739,14 @@ func writeRuleError(w http.ResponseWriter, err error) {
 
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, errorResponse{Error: message})
+}
+
+func writeRawJSON(w http.ResponseWriter, status int, payload []byte) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	if _, err := w.Write(append(payload, '\n')); err != nil {
+		log.Printf("ruleloom: 写入响应失败: %v", err)
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

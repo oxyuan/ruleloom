@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -30,18 +31,24 @@ func main() {
 	}
 	defer st.Close()
 
-	loaded, err := rules.LoadFile(*configPath)
+	rawConfig, err := ensureConfig(st, *configPath)
 	if err != nil {
 		log.Fatalf("加载规则配置失败: %v", err)
 	}
-	scopeNames := make([]string, 0, len(loaded.Scopes()))
-	for _, scope := range loaded.Scopes() {
-		scopeNames = append(scopeNames, string(scope.Name))
+	handler, err := httpapi.NewHandler(st, *webDir)
+	if err != nil {
+		log.Fatalf("初始化规则配置失败: %v", err)
+	}
+	scopeNames := make([]string, 0)
+	if configs, err := rules.Parse([]byte(rawConfig)); err == nil {
+		for _, cfg := range configs {
+			scopeNames = append(scopeNames, strings.TrimSpace(cfg.Scope))
+		}
 	}
 
 	server := &http.Server{
 		Addr:              *addr,
-		Handler:           httpapi.NewHandler(st, loaded, *webDir),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -57,10 +64,35 @@ func main() {
 			log.Printf("服务关闭失败: %v", err)
 		}
 	}()
-	log.Printf("RuleLoom 已启动: http://%s (数据库 %s, 前端目录 %s, 规则配置 %s, 作用域 %s)", *addr, *dbPath, *webDir, *configPath, strings.Join(scopeNames, ", "))
+	log.Printf("RuleLoom 已启动: http://%s (数据库 %s, 前端目录 %s, 初始配置 %s, 作用域 %s)", *addr, *dbPath, *webDir, *configPath, strings.Join(scopeNames, ", "))
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("服务启动失败: %v", err)
 	}
+}
+
+func ensureConfig(st *store.Store, seedPath string) (string, error) {
+	raw, err := st.GetConfig(context.Background())
+	if err == nil {
+		return raw, nil
+	}
+	if !errors.Is(err, store.ErrConfigMissing) {
+		return "", err
+	}
+	seed, err := os.ReadFile(seedPath)
+	if err != nil {
+		return "", fmt.Errorf("读取初始规则配置失败: %w", err)
+	}
+	configs, err := rules.Parse(seed)
+	if err != nil {
+		return "", err
+	}
+	if _, err := rules.Build(configs); err != nil {
+		return "", err
+	}
+	if err := st.SaveConfig(context.Background(), string(seed)); err != nil {
+		return "", err
+	}
+	return string(seed), nil
 }
 
 func envOr(key, fallback string) string {

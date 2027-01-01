@@ -55,6 +55,17 @@ export function fetchMeta(): Promise<MetaResponse> {
   return request<MetaResponse>('/api/meta')
 }
 
+export function fetchConfig(): Promise<unknown> {
+  return request<unknown>('/api/config')
+}
+
+export function saveConfig(raw: string): Promise<unknown> {
+  return request<unknown>('/api/config', {
+    method: 'PUT',
+    body: raw,
+  })
+}
+
 export function previewRule(scope: string, tokens: Token[], signal?: AbortSignal): Promise<PreviewResult> {
   return request<PreviewResult>('/api/preview', {
     method: 'POST',

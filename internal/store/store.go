@@ -16,9 +16,12 @@ import (
 )
 
 var (
-	ErrNotFound = errors.New("规则不存在")
-	ErrConflict = errors.New("规则已被其他人修改")
+	ErrNotFound      = errors.New("规则不存在")
+	ErrConflict      = errors.New("规则已被其他人修改")
+	ErrConfigMissing = errors.New("规则配置不存在")
 )
+
+const configKey = "ruleset"
 
 type Rule struct {
 	ID        int64
@@ -107,6 +110,14 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS settings (
+		key TEXT PRIMARY KEY,
+		value TEXT NOT NULL,
+		updated_at TEXT NOT NULL
+	)`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("初始化配置表失败: %w", err)
+	}
 	return &Store{db: db}, nil
 }
 
@@ -161,6 +172,31 @@ func (s *Store) Close() error {
 		return nil
 	}
 	return s.db.Close()
+}
+
+func (s *Store) GetConfig(ctx context.Context) (string, error) {
+	var value string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, configKey).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrConfigMissing
+	}
+	if err != nil {
+		return "", fmt.Errorf("读取规则配置失败: %w", err)
+	}
+	return value, nil
+}
+
+func (s *Store) SaveConfig(ctx context.Context, value string) error {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := s.db.ExecContext(
+		ctx,
+		`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+		configKey, value, now,
+	); err != nil {
+		return fmt.Errorf("保存规则配置失败: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) Create(ctx context.Context, name string, doc rule.Document) (Rule, error) {

@@ -1507,6 +1507,44 @@ input.title-input:focus {
   white-space: nowrap;
 }
 
+.config-page {
+  max-width: 960px;
+}
+
+.config-textarea {
+  width: 100%;
+  min-height: 520px;
+  padding: 18px 20px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: var(--soft);
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+  tab-size: 2;
+  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.config-textarea:hover {
+  background: #efeff1;
+}
+
+.config-textarea:focus {
+  border-color: var(--blue);
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.15);
+}
+
+.config-hint {
+  margin: 0;
+  color: var(--faint);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
 @media (max-width: 760px) {
   .site-inner {
     padding: 0 18px;

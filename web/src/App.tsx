@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { deleteRule, errorMessage, fetchMatches, fetchMeta, fetchRules } from './api'
+import { ConfigPage } from './components/ConfigPage'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { MatchCreatePage } from './components/MatchCreatePage'
 import { MatchDetailPage } from './components/MatchDetailPage'
@@ -16,6 +17,7 @@ type Route =
   | { name: 'matches' }
   | { name: 'matchCreate' }
   | { name: 'matchDetail'; id: number }
+  | { name: 'config' }
   | { name: 'notfound' }
 
 function parseRoute(pathname: string): Route {
@@ -24,6 +26,7 @@ function parseRoute(pathname: string): Route {
   if (path === '/new') return { name: 'create' }
   if (path === '/matches') return { name: 'matches' }
   if (path === '/matches/new') return { name: 'matchCreate' }
+  if (path === '/config') return { name: 'config' }
   const match = /^\/rules\/(\d+)\/edit$/.exec(path)
   if (match) {
     const id = Number(match[1])
@@ -178,6 +181,12 @@ export function App() {
     navigate(`/matches/${record.id}`)
   }
 
+  function handleConfigSaved() {
+    setNotice('规则配置已保存')
+    loadMeta()
+    loadRules()
+  }
+
   async function confirmDelete() {
     if (!pendingDelete) return
     const rule = pendingDelete
@@ -243,6 +252,17 @@ export function App() {
               }}
             >
               匹配记录
+            </a>
+            <a
+              href="/config"
+              className={route.name === 'config' ? 'active' : ''}
+              onClick={(event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                event.preventDefault()
+                requestNavigate('/config')
+              }}
+            >
+              规则配置
             </a>
           </nav>
         </div>
@@ -349,6 +369,7 @@ export function App() {
             onBack={() => navigate('/matches')}
           />
         )}
+        {route.name === 'config' && <ConfigPage onSaved={handleConfigSaved} />}
         {route.name === 'notfound' && (
           <div className="notfound">
             <h2>页面不存在</h2>
