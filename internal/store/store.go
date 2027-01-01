@@ -32,6 +32,7 @@ type Rule struct {
 type MatchLog struct {
 	ID              int64
 	RuleID          int64
+	Scope           string
 	RuleName        string
 	RuleRevision    int
 	RuleDescription string
@@ -88,6 +89,7 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS match_logs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		rule_id INTEGER NOT NULL,
+		scope TEXT NOT NULL DEFAULT '',
 		rule_name TEXT NOT NULL,
 		rule_revision INTEGER NOT NULL,
 		rule_description TEXT NOT NULL,
@@ -101,15 +103,37 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("初始化匹配日志表失败: %w", err)
 	}
+	if err := ensureColumn(db, "match_logs", "scope", `ALTER TABLE match_logs ADD COLUMN scope TEXT NOT NULL DEFAULT ''`); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return &Store{db: db}, nil
 }
 
 func ensureRevisionColumn(db *sql.DB) error {
-	rows, err := db.Query(`PRAGMA table_info(rules)`)
+	return ensureColumn(db, "rules", "revision", `ALTER TABLE rules ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`)
+}
+
+func ensureColumn(db *sql.DB, table, column, migration string) error {
+	exists, err := columnExists(db, table, column)
 	if err != nil {
-		return fmt.Errorf("读取规则表结构失败: %w", err)
+		return err
 	}
-	hasRevision := false
+	if exists {
+		return nil
+	}
+	if _, err := db.Exec(migration); err != nil {
+		return fmt.Errorf("升级 %s 表结构失败: %w", table, err)
+	}
+	return nil
+}
+
+func columnExists(db *sql.DB, table, column string) (bool, error) {
+	rows, err := db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return false, fmt.Errorf("读取 %s 表结构失败: %w", table, err)
+	}
+	defer rows.Close()
 	for rows.Next() {
 		var (
 			cid        int
@@ -120,27 +144,16 @@ func ensureRevisionColumn(db *sql.DB) error {
 			primaryKey int
 		)
 		if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultV, &primaryKey); err != nil {
-			rows.Close()
-			return fmt.Errorf("解析规则表结构失败: %w", err)
+			return false, fmt.Errorf("解析 %s 表结构失败: %w", table, err)
 		}
-		if name == "revision" {
-			hasRevision = true
+		if name == column {
+			return true, nil
 		}
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return fmt.Errorf("遍历规则表结构失败: %w", err)
+		return false, fmt.Errorf("遍历 %s 表结构失败: %w", table, err)
 	}
-	if err := rows.Close(); err != nil {
-		return fmt.Errorf("关闭规则表结构游标失败: %w", err)
-	}
-	if hasRevision {
-		return nil
-	}
-	if _, err := db.Exec(`ALTER TABLE rules ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`); err != nil {
-		return fmt.Errorf("升级规则表结构失败: %w", err)
-	}
-	return nil
+	return false, nil
 }
 
 func (s *Store) Close() error {
@@ -271,9 +284,9 @@ func (s *Store) CreateMatch(ctx context.Context, entry MatchLog) (MatchLog, erro
 	result, err := s.db.ExecContext(
 		ctx,
 		`INSERT INTO match_logs (
-			rule_id, rule_name, rule_revision, rule_description, data, matched, trace, trace_entries, error, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		entry.RuleID, entry.RuleName, entry.RuleRevision, entry.RuleDescription,
+			rule_id, scope, rule_name, rule_revision, rule_description, data, matched, trace, trace_entries, error, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		entry.RuleID, entry.Scope, entry.RuleName, entry.RuleRevision, entry.RuleDescription,
 		string(data), boolToInt(entry.Matched), entry.Trace, string(rawEntries), entry.Err, now,
 	)
 	if err != nil {
@@ -293,7 +306,7 @@ func (s *Store) CreateMatch(ctx context.Context, entry MatchLog) (MatchLog, erro
 func (s *Store) GetMatch(ctx context.Context, id int64) (MatchLog, error) {
 	row := s.db.QueryRowContext(
 		ctx,
-		`SELECT id, rule_id, rule_name, rule_revision, rule_description, data, matched, trace, trace_entries, error, created_at
+		`SELECT id, rule_id, scope, rule_name, rule_revision, rule_description, data, matched, trace, trace_entries, error, created_at
 		FROM match_logs WHERE id = ?`,
 		id,
 	)
@@ -307,7 +320,7 @@ func (s *Store) GetMatch(ctx context.Context, id int64) (MatchLog, error) {
 func (s *Store) ListMatches(ctx context.Context) ([]MatchLog, error) {
 	rows, err := s.db.QueryContext(
 		ctx,
-		`SELECT id, rule_id, rule_name, rule_revision, rule_description, data, matched, trace, trace_entries, error, created_at
+		`SELECT id, rule_id, scope, rule_name, rule_revision, rule_description, data, matched, trace, trace_entries, error, created_at
 		FROM match_logs ORDER BY id DESC`,
 	)
 	if err != nil {
@@ -336,7 +349,7 @@ func scanMatch(scanner rowScanner) (MatchLog, error) {
 		rawEntries string
 	)
 	if err := scanner.Scan(
-		&record.ID, &record.RuleID, &record.RuleName, &record.RuleRevision, &record.RuleDescription,
+		&record.ID, &record.RuleID, &record.Scope, &record.RuleName, &record.RuleRevision, &record.RuleDescription,
 		&data, &matched, &record.Trace, &rawEntries, &record.Err, &record.CreatedAt,
 	); err != nil {
 		return MatchLog{}, err

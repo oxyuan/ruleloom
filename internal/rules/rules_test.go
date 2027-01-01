@@ -16,10 +16,15 @@ func TestLoadDefaultConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("加载默认配置失败: %v", err)
 	}
-	if loaded.Scope != "order" {
-		t.Fatalf("默认作用域不正确: %s", loaded.Scope)
+	scopes := loaded.Scopes()
+	if len(scopes) != 2 || string(scopes[0].Name) != "order" || string(scopes[1].Name) != "invoice" {
+		t.Fatalf("默认作用域不正确: %+v", scopes)
 	}
-	page, err := loaded.PageForScope(loaded.Scope)
+	order, ok := loaded.FindScope("order")
+	if !ok {
+		t.Fatalf("缺少 order 作用域")
+	}
+	page, err := order.Runtime.PageForScope(order.Name)
 	if err != nil {
 		t.Fatalf("读取配置页失败: %v", err)
 	}
@@ -45,18 +50,42 @@ func TestLoadDefaultConfig(t *testing.T) {
 		t.Fatalf("发生时间条件元数据不正确: %+v", date)
 	}
 
-	valid := rule.NewDocument(string(loaded.Scope), []rule.Token{
+	valid := rule.NewDocument(string(order.Name), []rule.Token{
 		rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpIn), rule.NewValueToken("2,8"),
 		rule.NewOperatorToken(rule.OpAnd),
 		rule.NewConditionToken(11), rule.NewOperatorToken(rule.OpGreaterThanOrEqual), rule.NewValueToken("80"),
 	})
-	if err := loaded.ValidateDocument(valid); err != nil {
+	if err := order.Runtime.ValidateDocument(valid); err != nil {
 		t.Fatalf("默认配置应校验通过: %v", err)
+	}
+
+	invoice, ok := loaded.FindScope("invoice")
+	if !ok {
+		t.Fatalf("缺少 invoice 作用域")
+	}
+	invoicePage, err := invoice.Runtime.PageForScope(invoice.Name)
+	if err != nil {
+		t.Fatalf("读取 invoice 配置页失败: %v", err)
+	}
+	if len(invoicePage.Configs) != 3 || invoicePage.Configs[0].Label != "单据类型" || invoicePage.Configs[1].Label != "金额" {
+		t.Fatalf("invoice 条件配置不正确: %+v", invoicePage.Configs)
+	}
+	if len(invoice.Fields) != 3 || invoice.Fields[1].Key != "amounts" || invoice.Fields[1].Unit != "元" {
+		t.Fatalf("invoice 匹配字段不正确: %+v", invoice.Fields)
+	}
+	invoiceTokens := []rule.Token{
+		rule.NewConditionToken(2), rule.NewOperatorToken(rule.OpGreaterThan), rule.NewValueToken("100"),
+	}
+	if err := invoice.Runtime.ValidateDocument(rule.NewDocument("invoice", invoiceTokens)); err != nil {
+		t.Fatalf("invoice 规则应校验通过: %v", err)
+	}
+	if err := order.Runtime.ValidateDocument(rule.NewDocument("order", invoiceTokens)); err == nil {
+		t.Fatalf("跨作用域复用条件码应校验失败")
 	}
 }
 
 func TestBuildCustomConfig(t *testing.T) {
-	loaded, err := rules.Build(rules.Config{
+	loaded, err := rules.Build([]rules.Config{{
 		Scope: "invoice",
 		Conditions: []rules.ConditionConfig{
 			{
@@ -79,14 +108,15 @@ func TestBuildCustomConfig(t *testing.T) {
 				ContextKey: "amount",
 			},
 		},
-	})
+	}})
 	if err != nil {
 		t.Fatalf("构建自定义配置失败: %v", err)
 	}
-	if loaded.Scope != "invoice" {
-		t.Fatalf("自定义作用域不正确: %s", loaded.Scope)
+	scope, ok := loaded.FindScope("invoice")
+	if !ok || string(scope.Name) != "invoice" {
+		t.Fatalf("自定义作用域不正确: %+v", loaded.Scopes())
 	}
-	page, err := loaded.PageForScope(loaded.Scope)
+	page, err := scope.Runtime.PageForScope(scope.Name)
 	if err != nil {
 		t.Fatalf("读取配置页失败: %v", err)
 	}
@@ -103,13 +133,13 @@ func TestBuildCustomConfig(t *testing.T) {
 	tokens := []rule.Token{
 		rule.NewConditionToken(6), rule.NewOperatorToken(rule.OpGreaterThan), rule.NewValueToken("100"),
 	}
-	if err := loaded.ValidateDocument(rule.NewDocument("invoice", tokens)); err != nil {
+	if err := scope.Runtime.ValidateDocument(rule.NewDocument("invoice", tokens)); err != nil {
 		t.Fatalf("自定义作用域应校验通过: %v", err)
 	}
-	if err := loaded.ValidateDocument(rule.NewDocument("order", tokens)); err == nil || !strings.Contains(err.Error(), "作用域") {
+	if err := scope.Runtime.ValidateDocument(rule.NewDocument("order", tokens)); err == nil || !strings.Contains(err.Error(), "作用域") {
 		t.Fatalf("非配置作用域应校验失败: %v", err)
 	}
-	otherPage, err := loaded.PageForScope("order")
+	otherPage, err := scope.Runtime.PageForScope("order")
 	if err != nil {
 		t.Fatalf("读取非配置作用域失败: %v", err)
 	}
@@ -213,7 +243,7 @@ func TestInvalidConfigs(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			loaded, err := rules.Build(tc.config)
+			loaded, err := rules.Build([]rules.Config{tc.config})
 			if err == nil || loaded != nil {
 				t.Fatalf("非法配置应返回错误: %+v", loaded)
 			}
@@ -222,6 +252,23 @@ func TestInvalidConfigs(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("配置为空", func(t *testing.T) {
+		loaded, err := rules.Build(nil)
+		if err == nil || loaded != nil || !strings.Contains(err.Error(), "至少包含一个作用域") {
+			t.Fatalf("空配置应返回错误: %+v %v", loaded, err)
+		}
+	})
+
+	t.Run("作用域重复", func(t *testing.T) {
+		loaded, err := rules.Build([]rules.Config{
+			{Scope: "order", Conditions: []rules.ConditionConfig{validSelect}},
+			{Scope: "order", Conditions: []rules.ConditionConfig{validSelect}},
+		})
+		if err == nil || loaded != nil || !strings.Contains(err.Error(), "作用域重复") {
+			t.Fatalf("重复作用域应返回错误: %+v %v", loaded, err)
+		}
+	})
 }
 
 func TestLoadFileErrors(t *testing.T) {
@@ -234,7 +281,7 @@ func TestLoadFileErrors(t *testing.T) {
 
 	t.Run("未知字段", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "ruleset.json")
-		if err := os.WriteFile(path, []byte(`{"scope":"order","conditions":[],"extra":1}`), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(`[{"scope":"order","conditions":[],"extra":1}]`), 0o644); err != nil {
 			t.Fatalf("写入配置失败: %v", err)
 		}
 		_, err := rules.LoadFile(path)
@@ -243,14 +290,25 @@ func TestLoadFileErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("多个JSON对象", func(t *testing.T) {
+	t.Run("单个对象配置", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "ruleset.json")
-		if err := os.WriteFile(path, []byte(`{"scope":"order"}{"scope":"other"}`), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(`{"scope":"order","conditions":[]}`), 0o644); err != nil {
 			t.Fatalf("写入配置失败: %v", err)
 		}
 		_, err := rules.LoadFile(path)
-		if err == nil || !strings.Contains(err.Error(), "只能包含一个 JSON 对象") {
-			t.Fatalf("多对象错误信息不正确: %v", err)
+		if err == nil || !strings.Contains(err.Error(), "解析规则配置失败") {
+			t.Fatalf("单对象配置错误信息不正确: %v", err)
+		}
+	})
+
+	t.Run("多个JSON值", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "ruleset.json")
+		if err := os.WriteFile(path, []byte(`[{"scope":"order"}][{"scope":"other"}]`), 0o644); err != nil {
+			t.Fatalf("写入配置失败: %v", err)
+		}
+		_, err := rules.LoadFile(path)
+		if err == nil || !strings.Contains(err.Error(), "只能包含一个 JSON 数组") {
+			t.Fatalf("多值错误信息不正确: %v", err)
 		}
 	})
 }

@@ -56,6 +56,59 @@ func TestOpenMigratesLegacyRulesTable(t *testing.T) {
 	}
 }
 
+func TestOpenMigratesLegacyMatchLogsTable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-match.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("打开旧数据库失败: %v", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE match_logs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		rule_id INTEGER NOT NULL,
+		rule_name TEXT NOT NULL,
+		rule_revision INTEGER NOT NULL,
+		rule_description TEXT NOT NULL,
+		data TEXT NOT NULL,
+		matched INTEGER NOT NULL,
+		trace TEXT NOT NULL,
+		trace_entries TEXT NOT NULL,
+		error TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL
+	)`); err != nil {
+		t.Fatalf("创建旧匹配日志表失败: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO match_logs (
+		rule_id, rule_name, rule_revision, rule_description, data, matched, trace, trace_entries, error, created_at
+	) VALUES (1, '旧规则', 1, '描述', '{}', 1, 'trace', '[]', '', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("写入旧匹配日志失败: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("关闭旧数据库失败: %v", err)
+	}
+
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("打开并迁移旧数据库失败: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	list, err := st.ListMatches(context.Background())
+	if err != nil {
+		t.Fatalf("读取迁移后的匹配日志失败: %v", err)
+	}
+	if len(list) != 1 || list[0].RuleName != "旧规则" || list[0].Scope != "" {
+		t.Fatalf("迁移结果不正确: %+v", list)
+	}
+	created, err := st.CreateMatch(context.Background(), store.MatchLog{
+		RuleID: 1, Scope: "order", RuleName: "新规则", RuleRevision: 1, RuleDescription: "描述",
+	})
+	if err != nil {
+		t.Fatalf("迁移后写入匹配日志失败: %v", err)
+	}
+	if created.Scope != "order" {
+		t.Fatalf("迁移后作用域未保存: %+v", created)
+	}
+}
+
 func TestMatchLogsPersistAcrossReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "matches.db")
 	ctx := context.Background()
@@ -66,6 +119,7 @@ func TestMatchLogsPersistAcrossReopen(t *testing.T) {
 	passed := true
 	created, err := st.CreateMatch(ctx, store.MatchLog{
 		RuleID:          1,
+		Scope:           "order",
 		RuleName:        "加急订单",
 		RuleRevision:    2,
 		RuleDescription: "标签 = 加急",
@@ -95,14 +149,14 @@ func TestMatchLogsPersistAcrossReopen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取匹配日志失败: %v", err)
 	}
-	if fetched.RuleID != 1 || fetched.RuleName != "加急订单" || !fetched.Matched || len(fetched.TraceEntries) != 1 {
+	if fetched.RuleID != 1 || fetched.Scope != "order" || fetched.RuleName != "加急订单" || !fetched.Matched || len(fetched.TraceEntries) != 1 {
 		t.Fatalf("匹配日志内容不正确: %+v", fetched)
 	}
 	if string(fetched.Data) != `{"tags":[2]}` {
 		t.Fatalf("匹配数据不正确: %s", fetched.Data)
 	}
 	failed, err := reopened.CreateMatch(ctx, store.MatchLog{
-		RuleID: 2, RuleName: "失败规则", RuleRevision: 1, RuleDescription: "描述",
+		RuleID: 2, Scope: "invoice", RuleName: "失败规则", RuleRevision: 1, RuleDescription: "描述",
 		Err: "规则 token 非法", Trace: "规则校验失败",
 	})
 	if err != nil {

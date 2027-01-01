@@ -39,14 +39,20 @@ export interface MatchField {
 }
 
 export interface MetaPage {
+  value: string
   configList: MetaConfig[]
   connectors: Connector[]
   dataFields?: MatchField[]
 }
 
+export interface MetaResponse {
+  scopes: MetaPage[]
+}
+
 export interface RuleRecord {
   id: number
   name: string
+  scope: string
   version: number
   revision: number
   tokens: Token[]
@@ -57,6 +63,7 @@ export interface RuleRecord {
 
 export interface RulePayload {
   name: string
+  scope: string
   tokens: Token[]
   revision?: number
 }
@@ -77,6 +84,7 @@ export type MatchData = Record<string, number | number[] | string | string[]>
 export interface MatchRecord {
   id: number
   ruleId: number
+  scope: string
   ruleName: string
   ruleRevision: number
   ruleDescription: string

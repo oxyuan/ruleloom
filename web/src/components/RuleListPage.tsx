@@ -1,11 +1,11 @@
 import { useMemo } from 'react'
-import type { MetaPage, RuleRecord } from '../types'
-import { buildExpression, fromTokens, type ExpressionToken } from '../ruleModel'
+import type { MetaResponse, RuleRecord } from '../types'
+import { buildExpression, findScopeMeta, fromTokens, type ExpressionToken } from '../ruleModel'
 import { ExpressionFlow } from './ExpressionFlow'
 import { AlertCircleIcon, LayersIcon, PencilIcon, PlusIcon, SearchIcon, TrashIcon } from './icons'
 
 interface Props {
-  meta: MetaPage | null
+  meta: MetaResponse | null
   rules: RuleRecord[]
   loading: boolean
   error: string
@@ -41,9 +41,9 @@ export function RuleListPage({
     () =>
       rules.map((rule) => {
         const items = fromTokens(rule.tokens)
-        const expression = items ? buildExpression(meta, items) : []
+        const expression = items ? buildExpression(findScopeMeta(meta, rule.scope), items) : []
         const conditionCount = rule.tokens.filter((token) => token.kind === 'condition').length
-        const searchText = [rule.name, rule.description, ...expression.map((token) => token.text)]
+        const searchText = [rule.name, rule.scope, rule.description, ...expression.map((token) => token.text)]
           .join(' ')
           .toLowerCase()
         return { rule, conditionCount, expression, searchText }
@@ -125,6 +125,7 @@ export function RuleListPage({
               <div className="rule-main">
                 <div className="rule-head">
                   <h3>{rule.name}</h3>
+                  <span className="scope-badge">{rule.scope}</span>
                   <span className="rule-id">#{rule.id}</span>
                 </div>
                 <ExpressionFlow tokens={expression} emptyText={rule.description} className="rule-expression" />

@@ -1,10 +1,11 @@
 import { useMemo } from 'react'
-import type { MatchField, MatchRecord } from '../types'
+import { findScopeMeta } from '../ruleModel'
+import type { MatchRecord, MetaResponse } from '../types'
 import { dataSummary, formatMatchTime, matchStatus } from '../matchFormat'
 import { AlertCircleIcon, HistoryIcon, PlusIcon, SearchIcon } from './icons'
 
 interface Props {
-  fields: MatchField[]
+  meta: MetaResponse | null
   matches: MatchRecord[]
   loading: boolean
   error: string
@@ -16,7 +17,7 @@ interface Props {
 }
 
 export function MatchListPage({
-  fields,
+  meta,
   matches,
   loading,
   error,
@@ -30,10 +31,12 @@ export function MatchListPage({
   const displayed = useMemo(
     () =>
       matches.map((record) => {
+        const fields = findScopeMeta(meta, record.scope)?.dataFields ?? []
         const summary = dataSummary(record.data ?? {}, fields)
         const status = matchStatus(record)
         const searchText = [
           record.ruleName,
+          record.scope,
           record.ruleDescription,
           record.trace,
           summary,
@@ -44,7 +47,7 @@ export function MatchListPage({
           .toLowerCase()
         return { record, summary, status, searchText }
       }),
-    [fields, matches],
+    [meta, matches],
   )
   const filtered = keyword ? displayed.filter((entry) => entry.searchText.includes(keyword)) : displayed
 
@@ -120,6 +123,7 @@ export function MatchListPage({
                 <div className="rule-head">
                   <span className={`match-badge ${status.tone}`}>{status.label}</span>
                   <h3>{record.ruleName}</h3>
+                  {record.scope && <span className="scope-badge">{record.scope}</span>}
                   <span className="rule-id">#{record.ruleId}</span>
                 </div>
                 <span className="match-summary">{summary || '未提供数据'}</span>

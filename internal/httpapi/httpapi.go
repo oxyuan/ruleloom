@@ -25,18 +25,24 @@ import (
 	"github.com/oxyuan/ruleloom/internal/store"
 )
 
+type scopeState struct {
+	value   string
+	runtime *ruleforge.Runtime
+	fields  []rules.Field
+}
+
 type Server struct {
-	store     *store.Store
-	runtime   *ruleforge.Runtime
-	scope     condition.Scope
-	fields    []rules.Field
-	staticDir string
-	metaPage  meta.Page
-	metaErr   error
+	store       *store.Store
+	scopes      []scopeState
+	scopeIndex  map[string]int
+	staticDir   string
+	metaPayload metaResponse
+	metaErr     error
 }
 
 type ruleRequest struct {
 	Name     string       `json:"name"`
+	Scope    string       `json:"scope,omitempty"`
 	Tokens   []rule.Token `json:"tokens"`
 	Revision *int         `json:"revision,omitempty"`
 }
@@ -44,6 +50,7 @@ type ruleRequest struct {
 type ruleResponse struct {
 	ID          int64        `json:"id"`
 	Name        string       `json:"name"`
+	Scope       string       `json:"scope"`
 	Version     int          `json:"version"`
 	Revision    int          `json:"revision"`
 	Tokens      []rule.Token `json:"tokens"`
@@ -61,9 +68,15 @@ type errorResponse struct {
 	TokenIndex *int   `json:"tokenIndex,omitempty"`
 }
 
+type scopeMetaResponse struct {
+	Value      string           `json:"value"`
+	ConfigList []meta.Config    `json:"configList"`
+	Connectors []meta.Connector `json:"connectors"`
+	DataFields []rules.Field    `json:"dataFields"`
+}
+
 type metaResponse struct {
-	meta.Page
-	DataFields []rules.Field `json:"dataFields"`
+	Scopes []scopeMetaResponse `json:"scopes"`
 }
 
 type matchRequest struct {
@@ -74,6 +87,7 @@ type matchRequest struct {
 type matchResponse struct {
 	ID              int64             `json:"id"`
 	RuleID          int64             `json:"ruleId"`
+	Scope           string            `json:"scope"`
 	RuleName        string            `json:"ruleName"`
 	RuleRevision    int               `json:"ruleRevision"`
 	RuleDescription string            `json:"ruleDescription"`
@@ -86,13 +100,37 @@ type matchResponse struct {
 }
 
 func NewHandler(st *store.Store, loaded *rules.Loaded, staticDir string) http.Handler {
-	server := &Server{store: st, runtime: loaded.Runtime, scope: loaded.Scope, fields: loaded.Fields, staticDir: staticDir}
-	page, err := loaded.Runtime.PageForScope(loaded.Scope)
-	if err == nil && len(page.Configs) == 0 {
-		err = fmt.Errorf("作用域没有可用条件: %s", loaded.Scope)
+	loadedScopes := loaded.Scopes()
+	server := &Server{
+		store:      st,
+		scopes:     make([]scopeState, 0, len(loadedScopes)),
+		scopeIndex: make(map[string]int, len(loadedScopes)),
+		staticDir:  staticDir,
 	}
-	server.metaPage = page
-	server.metaErr = err
+	scopeMetas := make([]scopeMetaResponse, 0, len(loadedScopes))
+	for _, scope := range loadedScopes {
+		name := string(scope.Name)
+		page, err := scope.Runtime.PageForScope(scope.Name)
+		if err == nil && len(page.Configs) == 0 {
+			err = fmt.Errorf("作用域没有可用条件: %s", name)
+		}
+		if err != nil && server.metaErr == nil {
+			server.metaErr = err
+		}
+		server.scopeIndex[name] = len(server.scopes)
+		server.scopes = append(server.scopes, scopeState{
+			value:   name,
+			runtime: scope.Runtime,
+			fields:  scope.Fields,
+		})
+		scopeMetas = append(scopeMetas, scopeMetaResponse{
+			Value:      name,
+			ConfigList: page.Configs,
+			Connectors: page.Connectors,
+			DataFields: scope.Fields,
+		})
+	}
+	server.metaPayload = metaResponse{Scopes: scopeMetas}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/meta", server.handleMeta)
 	mux.HandleFunc("POST /api/preview", server.handlePreview)
@@ -114,22 +152,27 @@ func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusInternalServerError, s.metaErr.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, metaResponse{Page: s.metaPage, DataFields: s.fields})
+	writeJSON(w, http.StatusOK, s.metaPayload)
 }
 
 func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Scope  string       `json:"scope"`
 		Tokens []rule.Token `json:"tokens"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	doc, err := s.buildDocument(req.Tokens)
+	scope, ok := s.lookupScope(w, req.Scope)
+	if !ok {
+		return
+	}
+	doc, err := s.buildDocument(scope, req.Tokens)
 	if err != nil {
 		writeRuleError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, previewResponse{Description: render.Describe(s.runtime.Engine(), doc.Tokens)})
+	writeJSON(w, http.StatusOK, previewResponse{Description: render.Describe(scope.runtime.Engine(), doc.Tokens)})
 }
 
 func (s *Server) handleListRules(w http.ResponseWriter, r *http.Request) {
@@ -146,11 +189,20 @@ func (s *Server) handleListRules(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateRule(w http.ResponseWriter, r *http.Request) {
-	name, doc, _, ok := s.decodeRuleRequest(w, r)
+	req, ok := s.decodeRuleRequest(w, r)
 	if !ok {
 		return
 	}
-	created, err := s.store.Create(r.Context(), name, doc)
+	scope, ok := s.lookupScope(w, req.Scope)
+	if !ok {
+		return
+	}
+	doc, err := s.buildDocument(scope, req.Tokens)
+	if err != nil {
+		writeRuleError(w, err)
+		return
+	}
+	created, err := s.store.Create(r.Context(), req.Name, doc)
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -180,11 +232,34 @@ func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	name, doc, revision, ok := s.decodeRuleRequest(w, r)
+	req, ok := s.decodeRuleRequest(w, r)
 	if !ok {
 		return
 	}
-	updated, err := s.store.Update(r.Context(), id, name, doc, revision)
+	existing, err := s.store.Get(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, store.ErrNotFound.Error())
+		return
+	}
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	scopeName := existing.Document.Scope
+	if requested := strings.TrimSpace(req.Scope); requested != "" && requested != scopeName {
+		writeError(w, http.StatusBadRequest, "规则作用域不可修改")
+		return
+	}
+	scope, ok := s.lookupScope(w, scopeName)
+	if !ok {
+		return
+	}
+	doc, err := s.buildDocument(scope, req.Tokens)
+	if err != nil {
+		writeRuleError(w, err)
+		return
+	}
+	updated, err := s.store.Update(r.Context(), id, req.Name, doc, req.Revision)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, store.ErrNotFound.Error())
 		return
@@ -235,7 +310,11 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	ctx, err := s.buildMatchContext(req.Data)
+	scope, ok := s.lookupScope(w, record.Document.Scope)
+	if !ok {
+		return
+	}
+	ctx, err := s.buildMatchContext(scope.fields, req.Data)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -247,12 +326,13 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 	}
 	entry := store.MatchLog{
 		RuleID:          record.ID,
+		Scope:           scope.value,
 		RuleName:        record.Name,
 		RuleRevision:    record.Revision,
-		RuleDescription: render.Describe(s.runtime.Engine(), record.Document.Tokens),
+		RuleDescription: render.Describe(scope.runtime.Engine(), record.Document.Tokens),
 		Data:            data,
 	}
-	result := s.runtime.MatchDocument(record.Document, ctx)
+	result := scope.runtime.MatchDocument(record.Document, ctx)
 	entry.Trace = result.Trace
 	entry.TraceEntries = result.TraceEntries
 	if result.Err != nil {
@@ -298,10 +378,10 @@ func (s *Server) handleGetMatch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toMatchResponse(record))
 }
 
-func (s *Server) buildMatchContext(data map[string]json.RawMessage) (*rule.Context, error) {
+func (s *Server) buildMatchContext(fields []rules.Field, data map[string]json.RawMessage) (*rule.Context, error) {
 	ctx := rule.NewContext()
-	known := make(map[string]rules.Field, len(s.fields))
-	for _, field := range s.fields {
+	known := make(map[string]rules.Field, len(fields))
+	for _, field := range fields {
 		known[field.Key] = field
 	}
 	keys := make([]string, 0, len(data))
@@ -421,6 +501,7 @@ func toMatchResponse(record store.MatchLog) matchResponse {
 	return matchResponse{
 		ID:              record.ID,
 		RuleID:          record.RuleID,
+		Scope:           record.Scope,
 		RuleName:        record.RuleName,
 		RuleRevision:    record.RuleRevision,
 		RuleDescription: record.RuleDescription,
@@ -460,31 +541,49 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, index)
 }
 
-func (s *Server) decodeRuleRequest(w http.ResponseWriter, r *http.Request) (string, rule.Document, *int, bool) {
+func (s *Server) scope(name string) (scopeState, bool) {
+	index, ok := s.scopeIndex[name]
+	if !ok {
+		return scopeState{}, false
+	}
+	return s.scopes[index], true
+}
+
+func (s *Server) lookupScope(w http.ResponseWriter, name string) (scopeState, bool) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		writeError(w, http.StatusBadRequest, "缺少作用域 scope")
+		return scopeState{}, false
+	}
+	scope, ok := s.scope(trimmed)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "未知作用域: "+trimmed)
+		return scopeState{}, false
+	}
+	return scope, true
+}
+
+func (s *Server) decodeRuleRequest(w http.ResponseWriter, r *http.Request) (ruleRequest, bool) {
 	var req ruleRequest
 	if !decodeJSON(w, r, &req) {
-		return "", rule.Document{}, nil, false
+		return req, false
 	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
+	req.Name = strings.TrimSpace(req.Name)
+	req.Scope = strings.TrimSpace(req.Scope)
+	if req.Name == "" {
 		writeError(w, http.StatusBadRequest, "规则名称不能为空")
-		return "", rule.Document{}, nil, false
+		return req, false
 	}
 	if req.Revision != nil && *req.Revision <= 0 {
 		writeError(w, http.StatusBadRequest, "规则修订号必须为正整数")
-		return "", rule.Document{}, nil, false
+		return req, false
 	}
-	doc, err := s.buildDocument(req.Tokens)
-	if err != nil {
-		writeRuleError(w, err)
-		return "", rule.Document{}, nil, false
-	}
-	return name, doc, req.Revision, true
+	return req, true
 }
 
-func (s *Server) buildDocument(tokens []rule.Token) (rule.Document, error) {
-	doc := rule.NewDocument(string(s.scope), tokens)
-	if err := s.runtime.ValidateDocument(doc); err != nil {
+func (s *Server) buildDocument(scope scopeState, tokens []rule.Token) (rule.Document, error) {
+	doc := rule.NewDocument(scope.value, tokens)
+	if err := scope.runtime.ValidateDocument(doc); err != nil {
 		return rule.Document{}, err
 	}
 	return doc, nil
@@ -495,13 +594,19 @@ func (s *Server) toResponse(record store.Rule) ruleResponse {
 	if tokens == nil {
 		tokens = []rule.Token{}
 	}
+	scopeName := record.Document.Scope
+	description := ""
+	if scope, ok := s.scope(scopeName); ok {
+		description = render.Describe(scope.runtime.Engine(), tokens)
+	}
 	return ruleResponse{
 		ID:          record.ID,
 		Name:        record.Name,
+		Scope:       scopeName,
 		Version:     record.Document.Version,
 		Revision:    record.Revision,
 		Tokens:      tokens,
-		Description: render.Describe(s.runtime.Engine(), tokens),
+		Description: description,
 		CreatedAt:   record.CreatedAt,
 		UpdatedAt:   record.UpdatedAt,
 	}

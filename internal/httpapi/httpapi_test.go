@@ -21,6 +21,7 @@ import (
 
 type rulePayload struct {
 	Name     string       `json:"name"`
+	Scope    string       `json:"scope,omitempty"`
 	Tokens   []rule.Token `json:"tokens"`
 	Revision *int         `json:"revision,omitempty"`
 }
@@ -28,6 +29,7 @@ type rulePayload struct {
 type ruleResponse struct {
 	ID          int64        `json:"id"`
 	Name        string       `json:"name"`
+	Scope       string       `json:"scope"`
 	Version     int          `json:"version"`
 	Revision    int          `json:"revision"`
 	Tokens      []rule.Token `json:"tokens"`
@@ -107,6 +109,19 @@ func decode[T any](t *testing.T, raw []byte) T {
 	return value
 }
 
+type scopeMetaResponse struct {
+	Value      string        `json:"value"`
+	ConfigList []meta.Config `json:"configList"`
+	Connectors []struct {
+		Value string `json:"value"`
+	} `json:"connectors"`
+	DataFields []struct {
+		Key       string `json:"key"`
+		Label     string `json:"label"`
+		Component string `json:"component"`
+	} `json:"dataFields"`
+}
+
 func TestMetaEndpoint(t *testing.T) {
 	server := newTestServer(t)
 
@@ -114,26 +129,32 @@ func TestMetaEndpoint(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("读取元数据失败: %d %s", status, raw)
 	}
-	page := decode[meta.Page](t, raw)
-	if len(page.Connectors) != 4 {
-		t.Fatalf("连接符数量不正确: %+v", page.Connectors)
+	response := decode[struct {
+		Scopes []scopeMetaResponse `json:"scopes"`
+	}](t, raw)
+	if len(response.Scopes) != 2 || response.Scopes[0].Value != "order" || response.Scopes[1].Value != "invoice" {
+		t.Fatalf("作用域元数据不正确: %+v", response.Scopes)
+	}
+	order := response.Scopes[0]
+	if len(order.Connectors) != 4 {
+		t.Fatalf("连接符数量不正确: %+v", order.Connectors)
 	}
 	wantConnectors := []string{"1", "2", "3", "4"}
 	for i, want := range wantConnectors {
-		if page.Connectors[i].Value != want {
-			t.Fatalf("连接符顺序不正确: %+v", page.Connectors)
+		if order.Connectors[i].Value != want {
+			t.Fatalf("连接符顺序不正确: %+v", order.Connectors)
 		}
 	}
-	if len(page.Configs) != 5 {
-		t.Fatalf("条件配置数量不正确: %d", len(page.Configs))
+	if len(order.ConfigList) != 5 {
+		t.Fatalf("条件配置数量不正确: %d", len(order.ConfigList))
 	}
-	configs := make(map[string]meta.Config, len(page.Configs))
-	for _, config := range page.Configs {
+	configs := make(map[string]meta.Config, len(order.ConfigList))
+	for _, config := range order.ConfigList {
 		configs[config.Value] = config
 	}
 	tag, ok := configs["1"]
 	if !ok || tag.Label != "标签" {
-		t.Fatalf("缺少标签条件配置: %+v", page.Configs)
+		t.Fatalf("缺少标签条件配置: %+v", order.ConfigList)
 	}
 	if len(tag.Chain) != 2 || tag.Chain[0].Kind != rule.KindOperator || tag.Chain[1].Kind != rule.KindValue {
 		t.Fatalf("标签条件链结构不正确: %+v", tag)
@@ -156,6 +177,17 @@ func TestMetaEndpoint(t *testing.T) {
 	if date.Chain[1].Component != rule.ComponentDatePicker || date.Chain[1].Description != "年月日" || len(date.Chain[0].Enums) != 4 {
 		t.Fatalf("发生时间条件配置不正确: %+v", date)
 	}
+	if len(order.DataFields) != 5 || order.DataFields[0].Key != "tags" || order.DataFields[0].Label != "标签" {
+		t.Fatalf("order 匹配数据字段不正确: %+v", order.DataFields)
+	}
+
+	invoice := response.Scopes[1]
+	if len(invoice.ConfigList) != 3 || invoice.ConfigList[0].Label != "单据类型" {
+		t.Fatalf("invoice 条件配置不正确: %+v", invoice.ConfigList)
+	}
+	if len(invoice.DataFields) != 3 || invoice.DataFields[0].Key != "invoiceTypes" || invoice.DataFields[1].Key != "amounts" {
+		t.Fatalf("invoice 匹配数据字段不正确: %+v", invoice.DataFields)
+	}
 
 	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/missing", nil)
 	if status != http.StatusNotFound {
@@ -176,6 +208,7 @@ func TestPreviewEndpoint(t *testing.T) {
 		rule.NewOperatorToken(rule.OpRightParen),
 	}
 	status, raw := doJSON(t, http.MethodPost, server.URL+"/api/preview", map[string]any{
+		"scope":  "order",
 		"tokens": complexTokens,
 	})
 	if status != http.StatusOK {
@@ -225,6 +258,7 @@ func TestPreviewEndpoint(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			status, raw := doJSON(t, http.MethodPost, server.URL+"/api/preview", map[string]any{
+				"scope":  "order",
 				"tokens": tc.tokens,
 			})
 			if status != http.StatusBadRequest {
@@ -242,6 +276,29 @@ func TestPreviewEndpoint(t *testing.T) {
 		})
 	}
 
+	invoiceTokens := []rule.Token{
+		rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("2"),
+	}
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/preview", map[string]any{
+		"scope":  "invoice",
+		"tokens": invoiceTokens,
+	})
+	if status != http.StatusOK || !strings.Contains(string(raw), "单据类型") {
+		t.Fatalf("invoice 作用域预览不正确: %d %s", status, raw)
+	}
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/preview", map[string]any{
+		"tokens": invoiceTokens,
+	})
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "缺少作用域") {
+		t.Fatalf("缺少作用域应返回 400: %d %s", status, raw)
+	}
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/preview", map[string]any{
+		"scope":  "unknown",
+		"tokens": invoiceTokens,
+	})
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "未知作用域") {
+		t.Fatalf("未知作用域应返回 400: %d %s", status, raw)
+	}
 }
 
 func TestRuleCRUD(t *testing.T) {
@@ -252,13 +309,14 @@ func TestRuleCRUD(t *testing.T) {
 	}
 	status, raw := doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
 		Name:   "加急订单",
+		Scope:  "order",
 		Tokens: tagUrgent,
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("创建规则失败: %d %s", status, raw)
 	}
 	created := decode[ruleResponse](t, raw)
-	if created.ID <= 0 || created.Name != "加急订单" || created.Version != 1 || created.Revision != 1 {
+	if created.ID <= 0 || created.Name != "加急订单" || created.Scope != "order" || created.Version != 1 || created.Revision != 1 {
 		t.Fatalf("创建结果不正确: %+v", created)
 	}
 	if len(created.Tokens) != 3 || created.CreatedAt == "" || created.UpdatedAt == "" {
@@ -294,6 +352,7 @@ func TestRuleCRUD(t *testing.T) {
 	revision := created.Revision
 	status, raw = doJSON(t, http.MethodPut, server.URL+"/api/rules/1", rulePayload{
 		Name:     "加急已完成订单",
+		Scope:    "order",
 		Tokens:   updatedTokens,
 		Revision: &revision,
 	})
@@ -320,7 +379,8 @@ func TestRuleCRUD(t *testing.T) {
 	}
 
 	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
-		Name: "普通订单",
+		Name:  "普通订单",
+		Scope: "order",
 		Tokens: []rule.Token{
 			rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("1"),
 		},
@@ -373,7 +433,8 @@ func TestRuleValidationErrors(t *testing.T) {
 	server := newTestServer(t)
 
 	status, raw := doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
-		Name: "   ",
+		Name:  "   ",
+		Scope: "order",
 		Tokens: []rule.Token{
 			rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("2"),
 		},
@@ -386,7 +447,8 @@ func TestRuleValidationErrors(t *testing.T) {
 	}
 
 	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
-		Name: "非法操作符",
+		Name:  "非法操作符",
+		Scope: "order",
 		Tokens: []rule.Token{
 			rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpGreaterThan), rule.NewValueToken("2"),
 		},
@@ -404,6 +466,7 @@ func TestRuleValidationErrors(t *testing.T) {
 	}
 	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
 		Name:   "空规则",
+		Scope:  "order",
 		Tokens: []rule.Token{},
 	})
 	if status != http.StatusBadRequest {
@@ -425,6 +488,7 @@ func TestRuleValidationErrors(t *testing.T) {
 	}
 	status, raw = doJSON(t, http.MethodPut, server.URL+"/api/rules/9999", rulePayload{
 		Name:   "不存在的规则",
+		Scope:  "order",
 		Tokens: validTokens,
 	})
 	if status != http.StatusNotFound {
@@ -441,6 +505,7 @@ func TestRuleValidationErrors(t *testing.T) {
 type matchResponse struct {
 	ID              int64             `json:"id"`
 	RuleID          int64             `json:"ruleId"`
+	Scope           string            `json:"scope"`
 	RuleName        string            `json:"ruleName"`
 	RuleRevision    int               `json:"ruleRevision"`
 	RuleDescription string            `json:"ruleDescription"`
@@ -460,18 +525,26 @@ func TestMatchEndpointAndLogs(t *testing.T) {
 		t.Fatalf("读取元数据失败: %d %s", status, raw)
 	}
 	metaBody := decode[struct {
-		DataFields []struct {
-			Key       string `json:"key"`
-			Label     string `json:"label"`
-			Component string `json:"component"`
-		} `json:"dataFields"`
+		Scopes []struct {
+			Value      string `json:"value"`
+			DataFields []struct {
+				Key       string `json:"key"`
+				Label     string `json:"label"`
+				Component string `json:"component"`
+			} `json:"dataFields"`
+		} `json:"scopes"`
 	}](t, raw)
-	if len(metaBody.DataFields) != 5 || metaBody.DataFields[0].Key != "tags" || metaBody.DataFields[0].Label != "标签" {
-		t.Fatalf("匹配数据字段元数据不正确: %+v", metaBody.DataFields)
+	if len(metaBody.Scopes) != 2 || metaBody.Scopes[0].Value != "order" {
+		t.Fatalf("匹配数据字段作用域不正确: %+v", metaBody.Scopes)
+	}
+	fields := metaBody.Scopes[0].DataFields
+	if len(fields) != 5 || fields[0].Key != "tags" || fields[0].Label != "标签" {
+		t.Fatalf("匹配数据字段元数据不正确: %+v", fields)
 	}
 
 	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
-		Name: "加急高分订单",
+		Name:  "加急高分订单",
+		Scope: "order",
 		Tokens: []rule.Token{
 			rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("2"),
 			rule.NewOperatorToken(rule.OpAnd),
@@ -494,7 +567,7 @@ func TestMatchEndpointAndLogs(t *testing.T) {
 		t.Fatalf("执行匹配失败: %d %s", status, raw)
 	}
 	hit := decode[matchResponse](t, raw)
-	if hit.ID <= 0 || !hit.Matched || hit.Error != "" || hit.RuleID != created.ID || hit.RuleName != "加急高分订单" {
+	if hit.ID <= 0 || !hit.Matched || hit.Error != "" || hit.RuleID != created.ID || hit.RuleName != "加急高分订单" || hit.Scope != "order" {
 		t.Fatalf("命中结果不正确: %+v", hit)
 	}
 	if !strings.Contains(hit.Trace, "标签") || !strings.Contains(hit.Trace, "评分") || len(hit.TraceEntries) == 0 {
@@ -524,6 +597,7 @@ func TestMatchEndpointAndLogs(t *testing.T) {
 	}
 	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
 		Name:   "2026 年之后",
+		Scope:  "order",
 		Tokens: dateRule,
 	})
 	if status != http.StatusCreated {
@@ -590,6 +664,98 @@ func TestMatchEndpointAndLogs(t *testing.T) {
 				t.Fatalf("非法匹配数据应返回 400: %d %s", status, raw)
 			}
 		})
+	}
+}
+
+func TestMultiScopeRules(t *testing.T) {
+	server := newTestServer(t)
+
+	invoiceTokens := []rule.Token{
+		rule.NewConditionToken(2), rule.NewOperatorToken(rule.OpGreaterThan), rule.NewValueToken("100"),
+	}
+	status, raw := doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
+		Name:   "大额发票",
+		Scope:  "invoice",
+		Tokens: invoiceTokens,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("创建 invoice 规则失败: %d %s", status, raw)
+	}
+	created := decode[ruleResponse](t, raw)
+	if created.Scope != "invoice" || !strings.Contains(created.Description, "金额") {
+		t.Fatalf("invoice 规则结果不正确: %+v", created)
+	}
+
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
+		Name:   "缺少作用域",
+		Tokens: invoiceTokens,
+	})
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "缺少作用域") {
+		t.Fatalf("缺少作用域应返回 400: %d %s", status, raw)
+	}
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
+		Name:   "未知作用域",
+		Scope:  "unknown",
+		Tokens: invoiceTokens,
+	})
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "未知作用域") {
+		t.Fatalf("未知作用域应返回 400: %d %s", status, raw)
+	}
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
+		Name:  "跨作用域条件",
+		Scope: "invoice",
+		Tokens: []rule.Token{
+			rule.NewConditionToken(11), rule.NewOperatorToken(rule.OpGreaterThan), rule.NewValueToken("80"),
+		},
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("invoice 作用域不应接受 order 条件码: %d %s", status, raw)
+	}
+
+	revision := created.Revision
+	status, raw = doJSON(t, http.MethodPut, server.URL+"/api/rules/1", rulePayload{
+		Name:     "大额发票",
+		Scope:    "order",
+		Tokens:   invoiceTokens,
+		Revision: &revision,
+	})
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "作用域不可修改") {
+		t.Fatalf("修改作用域应返回 400: %d %s", status, raw)
+	}
+	updatedTokens := []rule.Token{
+		rule.NewConditionToken(2), rule.NewOperatorToken(rule.OpGreaterThanOrEqual), rule.NewValueToken("200"),
+	}
+	status, raw = doJSON(t, http.MethodPut, server.URL+"/api/rules/1", rulePayload{
+		Name:     "超大额发票",
+		Scope:    "invoice",
+		Tokens:   updatedTokens,
+		Revision: &revision,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("更新 invoice 规则失败: %d %s", status, raw)
+	}
+	updated := decode[ruleResponse](t, raw)
+	if updated.Scope != "invoice" || !strings.Contains(updated.Description, "金额") {
+		t.Fatalf("更新 invoice 规则结果不正确: %+v", updated)
+	}
+
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/matches", map[string]any{
+		"ruleId": created.ID,
+		"data":   map[string]any{"amounts": []int{300}},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("执行 invoice 匹配失败: %d %s", status, raw)
+	}
+	hit := decode[matchResponse](t, raw)
+	if !hit.Matched || hit.Scope != "invoice" {
+		t.Fatalf("invoice 匹配结果不正确: %+v", hit)
+	}
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/matches", map[string]any{
+		"ruleId": created.ID,
+		"data":   map[string]any{"scores": []int{300}},
+	})
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "未知数据字段") {
+		t.Fatalf("invoice 规则不应接受 order 数据字段: %d %s", status, raw)
 	}
 }
 

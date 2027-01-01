@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { createMatch, errorMessage } from '../api'
-import type { MatchData, MatchField, MatchRecord, MetaPage, RuleRecord } from '../types'
+import { findScopeMeta } from '../ruleModel'
+import type { MatchData, MatchField, MatchRecord, MetaResponse, RuleRecord } from '../types'
+import { SelectMenu } from './SelectMenu'
 import { AlertCircleIcon, PlayIcon } from './icons'
 
 interface Props {
-  meta: MetaPage
+  meta: MetaResponse
   rules: RuleRecord[]
   rulesLoading: boolean
   rulesError: string
@@ -25,12 +27,26 @@ export function MatchCreatePage({
   onBack,
   onCreateRule,
 }: Props) {
-  const fields = meta.dataFields ?? []
   const [ruleId, setRuleId] = useState('')
   const [values, setValues] = useState<Record<string, FieldValue>>({})
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const selectedRule = rules.find((rule) => String(rule.id) === ruleId)
+  const scopeMeta = selectedRule ? findScopeMeta(meta, selectedRule.scope) : null
+  const fields = scopeMeta?.dataFields ?? []
+  const ruleOptions = rules.map((rule) => ({
+    value: String(rule.id),
+    label: rule.name,
+    hint: `#${rule.id} · ${rule.scope}`,
+  }))
+
+  function handleRuleChange(next: string) {
+    setRuleId(next)
+    setValues({})
+    setFieldErrors({})
+    setFormError('')
+  }
 
   function toggleOption(field: MatchField, optionValue: number) {
     const current = (values[field.key] as number[] | undefined) ?? []
@@ -55,8 +71,12 @@ export function MatchCreatePage({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setFormError('')
-    if (!ruleId) {
+    if (!selectedRule) {
       setFormError('请选择要执行的规则')
+      return
+    }
+    if (!scopeMeta) {
+      setFormError(`规则作用域「${selectedRule.scope}」不在当前规则配置中`)
       return
     }
     const data: MatchData = {}
@@ -170,35 +190,30 @@ export function MatchCreatePage({
             <h3>匹配规则</h3>
             <span>从已保存规则中选择</span>
           </div>
-          <div className="field">
-            <select
-              aria-label="匹配规则"
-              value={ruleId}
-              onChange={(event) => {
-                setRuleId(event.target.value)
-                setFormError('')
-              }}
-            >
-              <option value="">请选择规则</option>
-              {rules.map((rule) => (
-                <option key={rule.id} value={String(rule.id)}>
-                  {rule.name}（#{rule.id}）
-                </option>
-              ))}
-            </select>
-          </div>
-          {ruleId && (
-            <p className="match-rule-preview">{rules.find((rule) => String(rule.id) === ruleId)?.description}</p>
+          <SelectMenu
+            ariaLabel="匹配规则"
+            value={ruleId}
+            options={ruleOptions}
+            placeholder="请选择规则"
+            onChange={handleRuleChange}
+          />
+          {selectedRule && (
+            <p className="match-rule-preview">
+              <span className="scope-badge">{selectedRule.scope}</span>
+              <span>{selectedRule.description}</span>
+            </p>
           )}
         </section>
 
         <section className="structure-section">
           <div className="section-head">
             <h3>匹配数据</h3>
-            <span>按条件对应的数据字段填写</span>
+            <span>{selectedRule ? `按 ${selectedRule.scope} 的数据字段填写` : '选择规则后填写对应数据字段'}</span>
           </div>
-          {fields.length === 0 ? (
-            <p className="expr-empty">当前配置没有可填写的数据字段</p>
+          {!selectedRule ? (
+            <p className="expr-empty">选择规则后填写对应的数据字段</p>
+          ) : fields.length === 0 ? (
+            <p className="expr-empty">当前规则作用域没有可填写的数据字段</p>
           ) : (
             <div className="match-fields">
               {fields.map((field) => {

@@ -7,7 +7,7 @@ import { MatchListPage } from './components/MatchListPage'
 import { RuleEditorPage } from './components/RuleEditorPage'
 import { RuleListPage } from './components/RuleListPage'
 import { AlertCircleIcon, BrandIcon, CheckCircleIcon } from './components/icons'
-import type { MatchRecord, MetaPage, RuleRecord } from './types'
+import type { MatchRecord, MetaResponse, RuleRecord } from './types'
 
 type Route =
   | { name: 'list' }
@@ -39,7 +39,7 @@ function parseRoute(pathname: string): Route {
 
 export function App() {
   const [path, setPath] = useState(() => window.location.pathname)
-  const [meta, setMeta] = useState<MetaPage | null>(null)
+  const [meta, setMeta] = useState<MetaResponse | null>(null)
   const [metaError, setMetaError] = useState('')
   const [rules, setRules] = useState<RuleRecord[]>([])
   const [rulesError, setRulesError] = useState('')
@@ -325,7 +325,7 @@ export function App() {
           ))}
         {route.name === 'matches' && (
           <MatchListPage
-            fields={meta?.dataFields ?? []}
+            meta={meta}
             matches={matches}
             loading={matchesLoading}
             error={matchesError}
@@ -356,7 +356,7 @@ export function App() {
           <MatchDetailPage
             key={`match-${route.id}`}
             id={route.id}
-            fields={meta?.dataFields ?? []}
+            meta={meta}
             onBack={() => navigate('/matches')}
           />
         )}

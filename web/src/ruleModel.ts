@@ -1,4 +1,8 @@
-import type { Connector, MetaConfig, MetaItem, MetaPage, Option, Token, TokenKind } from './types'
+import type { Connector, MetaConfig, MetaItem, MetaPage, MetaResponse, Option, Token, TokenKind } from './types'
+
+export function findScopeMeta(meta: MetaResponse | null | undefined, scope: string): MetaPage | null {
+  return meta?.scopes.find((item) => item.value === scope) ?? null
+}
 
 export interface ComparisonItem {
   id: string

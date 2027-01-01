@@ -34,6 +34,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("加载规则配置失败: %v", err)
 	}
+	scopeNames := make([]string, 0, len(loaded.Scopes()))
+	for _, scope := range loaded.Scopes() {
+		scopeNames = append(scopeNames, string(scope.Name))
+	}
 
 	server := &http.Server{
 		Addr:              *addr,
@@ -53,7 +57,7 @@ func main() {
 			log.Printf("服务关闭失败: %v", err)
 		}
 	}()
-	log.Printf("RuleLoom 已启动: http://%s (数据库 %s, 前端目录 %s, 规则配置 %s, 作用域 %s)", *addr, *dbPath, *webDir, *configPath, loaded.Scope)
+	log.Printf("RuleLoom 已启动: http://%s (数据库 %s, 前端目录 %s, 规则配置 %s, 作用域 %s)", *addr, *dbPath, *webDir, *configPath, strings.Join(scopeNames, ", "))
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("服务启动失败: %v", err)
 	}

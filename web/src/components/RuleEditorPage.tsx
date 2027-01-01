@@ -11,6 +11,7 @@ import {
 import {
   buildExpression,
   emptyComparison,
+  findScopeMeta,
   formatTokenError,
   fromTokens,
   hasValueFormatError,
@@ -19,14 +20,15 @@ import {
   toTokens,
   type RuleItem,
 } from '../ruleModel'
-import type { MetaPage, RulePayload, RuleRecord } from '../types'
+import type { MetaResponse, RulePayload, RuleRecord } from '../types'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ExpressionFlow } from './ExpressionFlow'
 import { GroupEditor } from './GroupEditor'
+import { SelectMenu } from './SelectMenu'
 import { AlertCircleIcon } from './icons'
 
 interface Props {
-  meta: MetaPage
+  meta: MetaResponse
   ruleId: number | null
   onSaved: (rule: RuleRecord, created: boolean) => void
   onBack: () => void
@@ -38,8 +40,8 @@ interface PreviewError {
   tokenIndex?: number
 }
 
-function snapshotOf(name: string, items: RuleItem[]): string {
-  return JSON.stringify({ name, tokens: toTokens(items) })
+function snapshotOf(name: string, items: RuleItem[], scope: string): string {
+  return JSON.stringify({ name, scope, tokens: toTokens(items) })
 }
 
 export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }: Props) {
@@ -47,6 +49,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
   const [loadError, setLoadError] = useState('')
   const [name, setName] = useState('')
   const [nameError, setNameError] = useState('')
+  const [scope, setScope] = useState(() => meta.scopes[0]?.value ?? '')
   const [items, setItems] = useState<RuleItem[]>(() => [emptyComparison()])
   const [revision, setRevision] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
@@ -59,7 +62,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
 
   useEffect(() => {
     if (ruleId === null) {
-      initialSnapshot.current = snapshotOf('', items)
+      initialSnapshot.current = snapshotOf('', items, scope)
       setLoading(false)
       return
     }
@@ -75,10 +78,12 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
           setLoading(false)
           return
         }
+        const ruleScope = rule.scope || meta.scopes[0]?.value || ''
         setName(rule.name)
         setItems(parsed)
+        setScope(ruleScope)
         setRevision(rule.revision)
-        initialSnapshot.current = snapshotOf(rule.name, parsed)
+        initialSnapshot.current = snapshotOf(rule.name, parsed, ruleScope)
         setLoading(false)
       })
       .catch((error: unknown) => {
@@ -91,11 +96,12 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
     }
   }, [ruleId])
 
-  const complete = isComplete(items)
-  const localInvalid = complete && hasValueFormatError(meta, items)
+  const activeMeta = findScopeMeta(meta, scope)
+  const complete = activeMeta ? isComplete(items) : false
+  const localInvalid = activeMeta && complete ? hasValueFormatError(activeMeta, items) : false
 
   useEffect(() => {
-    if (!complete || localInvalid) {
+    if (!activeMeta || !complete || localInvalid) {
       setPreview('')
       setPreviewError(null)
       setPreviewing(false)
@@ -105,7 +111,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
     const tokens = toTokens(items)
     setPreviewing(true)
     const timer = window.setTimeout(() => {
-      previewRule(tokens, controller.signal)
+      previewRule(scope, tokens, controller.signal)
         .then((result) => {
           if (controller.signal.aborted) return
           setPreview(result.description)
@@ -127,14 +133,14 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [items, complete, localInvalid])
+  }, [scope, activeMeta, items, complete, localInvalid])
 
-  const expression = buildExpression(meta, items, previewError?.tokenIndex)
+  const expression = buildExpression(activeMeta, items, previewError?.tokenIndex)
   const errorLocation = locateTokenError(items, previewError?.tokenIndex)
   const checking = !localInvalid && (previewing || (complete && !preview && !previewError))
   const status = previewError || localInvalid ? 'error' : checking ? 'checking' : preview ? 'ok' : complete ? 'checking' : 'wait'
   const statusLabel = previewError || localInvalid ? '需修正' : checking ? '校验中' : preview ? '校验通过' : '待完善'
-  const dirty = initialSnapshot.current !== '' && snapshotOf(name, items) !== initialSnapshot.current
+  const dirty = initialSnapshot.current !== '' && snapshotOf(name, items, scope) !== initialSnapshot.current
 
   useEffect(() => {
     onDirtyChange(dirty)
@@ -159,6 +165,15 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
     if (nameError) setNameError('')
   }
 
+  function handleScopeChange(next: string) {
+    if (ruleId !== null || next === scope) return
+    setScope(next)
+    setItems([emptyComparison()])
+    setPreview('')
+    setPreviewError(null)
+    setFormError('')
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setFormError('')
@@ -168,6 +183,10 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
       return
     }
     setNameError('')
+    if (!scope || !activeMeta) {
+      setFormError('请选择规则作用域')
+      return
+    }
     if (!complete) {
       setFormError('请先补全规则中虚线的选择项')
       return
@@ -180,6 +199,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
     try {
       const payload: RulePayload = {
         name: trimmedName,
+        scope,
         tokens: toTokens(items),
         ...(ruleId === null ? {} : { revision: revision ?? undefined }),
       }
@@ -227,6 +247,23 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
     )
   }
 
+  if (!activeMeta) {
+    return (
+      <div className="editor-page">
+        <div className="editor-toolbar">
+          <span className="editor-context">{context}</span>
+          <button type="button" className="text-button" onClick={onBack}>
+            返回规则库
+          </button>
+        </div>
+        <p className="form-error" role="alert">
+          <AlertCircleIcon size={15} />
+          {scope ? `作用域「${scope}」不在当前规则配置中` : '规则配置中没有可用作用域'}
+        </p>
+      </div>
+    )
+  }
+
   return (
     <div className="editor-page">
       <div className="editor-toolbar">
@@ -262,6 +299,17 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
           {nameError && <span className="field-error">{nameError}</span>}
         </div>
 
+        <div className="scope-field">
+          <span className="field-label">作用域</span>
+          <SelectMenu
+            ariaLabel="规则作用域"
+            value={scope}
+            options={meta.scopes.map((item) => ({ value: item.value, label: item.value }))}
+            disabled={ruleId !== null}
+            onChange={handleScopeChange}
+          />
+        </div>
+
         <section className="preview-surface" aria-label="实时预览">
           <div className="preview-head">
             <span className="preview-label">实时预览</span>
@@ -285,7 +333,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
             <h3>规则结构</h3>
             <span>分组自动添加括号</span>
           </div>
-          <GroupEditor meta={meta} items={items} onChange={handleItemsChange} errorLocation={errorLocation} />
+          <GroupEditor meta={activeMeta} items={items} onChange={handleItemsChange} errorLocation={errorLocation} />
         </section>
 
         {formError && (

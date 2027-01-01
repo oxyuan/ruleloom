@@ -56,7 +56,9 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 
 ## 规则集配置
 
-默认规则集位于 `config/ruleset.json`，包含作用域 `order` 与以下条件：
+配置文件位于 `config/ruleset.json`，内容为作用域配置数组，每个元素包含 `scope` 与 `conditions`。默认配置包含 `order` 与 `invoice` 两个作用域：
+
+`order`：
 
 | 条件码 | 名称 | 控件 | 操作符 | 右值 |
 | --- | --- | --- | --- | --- |
@@ -66,17 +68,25 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 | 11 | 评分 | input | `=`、`>`、`≥`、`<`、`≤` | 整数，单位“分” |
 | 12 | 发生时间 | datepicker | `>`、`≥`、`<`、`≤` | 日期，单位“年月日” |
 
-配置字段：`scope` 为规则集作用域；`conditions` 为条件列表。每个条件包含必填字段 `code`（`[0, 128)` 内唯一）、`label`、`component`（`select`、`input`、`datepicker`）、`operators`，以及可选字段 `options`（`select` 必填）、`unit`（`input`/`datepicker` 可用）、`contextKey`（默认 `condition_<code>`）。
+`invoice`：
+
+| 条件码 | 名称 | 控件 | 操作符 | 右值 |
+| --- | --- | --- | --- | --- |
+| 1 | 单据类型 | select | `=`、`≠`、`in`、`not in` | 普通、专用 |
+| 2 | 金额 | input | `=`、`>`、`≥`、`<`、`≤` | 整数，单位“元” |
+| 3 | 开票日期 | datepicker | `>`、`≥`、`<`、`≤` | 日期，单位“年月日” |
+
+`scope` 为作用域名称，数组内不可重复；`conditions` 为条件列表。每个条件包含必填字段 `code`（`[0, 128)` 内唯一）、`label`、`component`（`select`、`input`、`datepicker`）、`operators`，以及可选字段 `options`（`select` 必填）、`unit`（`input`/`datepicker` 可用）、`contextKey`（默认 `condition_<code>`）。条件码在每个作用域内独立编号，不同作用域可复用相同条件码；每个作用域拥有独立的运行时与匹配数据字段。
 
 配置文件采用严格 JSON 解析，未知字段与非法配置会在启动阶段报错并退出。
 
 ## 页面与交互
 
-- 规则列表页 `/`：展示规则的可读表达式、条件数量与更新时间，支持按名称或内容搜索、新建、编辑与删除，搜索条件跨编辑页保留，加载失败可重试。
-- 规则编辑页 `/new`、`/rules/{id}/edit`：按分组结构编辑条件，分组自动转换为括号 Token；实时预览展示表达式与引擎描述，整数值在本地即时校验，服务端校验失败时高亮出错位置。
-- 匹配记录页 `/matches`：按编号倒序展示已执行的匹配记录，包含命中状态、规则名称、匹配数据摘要与执行时间，支持按规则名称、描述、数据与过程文本搜索。
-- 新建匹配页 `/matches/new`：选择已保存规则，按配置的数据字段填写标签多选、整数与日期，提交后执行匹配并跳转到详情。
-- 匹配详情页 `/matches/{id}`：展示匹配结果、规则描述、输入数据与结构化求值过程，记录命中或未命中及引擎错误。
+- 规则列表页 `/`：展示规则的可读表达式、作用域、条件数量与更新时间，支持按名称、作用域或内容搜索、新建、编辑与删除，搜索条件跨编辑页保留，加载失败可重试。
+- 规则编辑页 `/new`、`/rules/{id}/edit`：新建时可选择作用域，切换作用域会重置规则结构并加载对应条件；编辑时作用域只读。按分组结构编辑条件，分组自动转换为括号 Token；实时预览展示表达式与引擎描述，整数值在本地即时校验，服务端校验失败时高亮出错位置。
+- 匹配记录页 `/matches`：按编号倒序展示已执行的匹配记录，包含命中状态、规则名称、作用域、匹配数据摘要与执行时间，支持按规则名称、作用域、描述、数据与过程文本搜索。
+- 新建匹配页 `/matches/new`：通过自定义下拉选择已保存规则，按所选规则作用域的数据字段填写枚举多选、整数与日期，提交后执行匹配并跳转到详情。
+- 匹配详情页 `/matches/{id}`：展示匹配结果、规则作用域、规则描述、输入数据与结构化求值过程，记录命中或未命中及引擎错误。
 - 未保存修改在页面导航、浏览器前进后退、刷新与关闭时都会提示。
 - 编辑已有规则时携带修订号更新，其他编辑者已修改同一规则时返回 `409` 并提示刷新。
 
@@ -84,12 +94,12 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/api/meta` | 返回连接符、条件配置链与匹配数据字段 `dataFields` |
-| `POST` | `/api/preview` | 校验规则并返回中文描述 |
+| `GET` | `/api/meta` | 返回各作用域的条件配置链与匹配数据字段 |
+| `POST` | `/api/preview` | 按作用域校验规则并返回中文描述 |
 | `GET` | `/api/rules` | 按创建编号倒序返回规则列表 |
-| `POST` | `/api/rules` | 校验并保存规则，返回 `201` |
+| `POST` | `/api/rules` | 按作用域校验并保存规则，返回 `201` |
 | `GET` | `/api/rules/{id}` | 读取单条规则 |
-| `PUT` | `/api/rules/{id}` | 校验并更新规则 |
+| `PUT` | `/api/rules/{id}` | 校验并更新规则，作用域不可修改 |
 | `DELETE` | `/api/rules/{id}` | 删除规则，返回 `204` |
 | `GET` | `/api/matches` | 按编号倒序返回匹配记录列表 |
 | `POST` | `/api/matches` | 对指定规则执行数据匹配并保存日志，返回 `201` |
@@ -100,6 +110,7 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 ```json
 {
   "name": "加急订单处理",
+  "scope": "order",
   "revision": 1,
   "tokens": [
     { "kind": "condition", "value": "1" },
@@ -115,7 +126,9 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 }
 ```
 
-规则响应字段：`id`、`name`、`version`（文档 schema 版本）、`revision`（修订号，每次更新递增）、`tokens`、`description`、`createdAt`、`updatedAt`。`PUT` 携带 `revision` 时执行乐观并发校验，修订号过期返回 `409`；省略时按无条件更新处理。规则写入与预览接口不接收 `scope`，后端使用配置文件中的作用域。
+规则响应字段：`id`、`name`、`scope`、`version`（文档 schema 版本）、`revision`（修订号，每次更新递增）、`tokens`、`description`、`createdAt`、`updatedAt`。创建规则必须提供已配置的 `scope`；更新规则时携带与原规则不同的 `scope` 返回 `400`。`PUT` 携带 `revision` 时执行乐观并发校验，修订号过期返回 `409`；省略时按无条件更新处理。
+
+预览请求体包含 `scope` 与 `tokens`；缺少或未知作用域返回 `400`。
 
 校验失败返回 `400`：
 
@@ -128,7 +141,7 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 
 `tokenIndex` 仅在错误定位到具体 Token 时出现，从 0 开始；前端据此高亮对应规则项。
 
-`GET /api/meta` 返回 `ruleforge` 的 `meta.Page`：`connectors` 提供连接符与括号选项，`configList` 为条件列表，每项包含 `value`、`label` 与 `chain`；`chain[0]` 为操作符选项，`chain[1]` 为右值控件类型、枚举选项与单位描述。`dataFields` 为匹配数据字段，每项包含 `key`（条件的 `contextKey`）、`label`、`component`、`unit` 与 `options`。
+`GET /api/meta` 返回 `scopes` 数组，每项对应一个作用域，包含 `value`、`configList`、`connectors` 与 `dataFields`。`connectors` 提供连接符与括号选项，`configList` 为条件列表，每项包含 `value`、`label` 与 `chain`；`chain[0]` 为操作符选项，`chain[1]` 为右值控件类型、枚举选项与单位描述。`dataFields` 为该作用域的匹配数据字段，每项包含 `key`（条件的 `contextKey`）、`label`、`component`、`unit` 与 `options`。
 
 匹配请求体：
 
@@ -143,9 +156,9 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 }
 ```
 
-`data` 的键必须为配置中的数据字段，未知字段返回 `400`。`select` 与 `input` 字段接受整数或整数数组，`select` 值必须属于选项范围；`datepicker` 字段接受日期字符串或日期字符串数组。空字段或缺省字段按实际值为空参与匹配。
+`data` 的键必须为规则所属作用域中的数据字段，未知字段返回 `400`。`select` 与 `input` 字段接受整数或整数数组，`select` 值必须属于选项范围；`datepicker` 字段接受日期字符串或日期字符串数组。空字段或缺省字段按实际值为空参与匹配。
 
-匹配响应字段：`id`、`ruleId`、`ruleName`、`ruleRevision`、`ruleDescription`、`data`、`matched`、`trace`（文本过程）、`traceEntries`（结构化过程节点树）、`error`（规则校验或引擎错误，省略表示无错误）、`createdAt`。`traceEntries` 节点包含 `kind`（`group`、`condition`、`note`）、`message`、`passed` 与 `children`。
+匹配响应字段：`id`、`ruleId`、`scope`、`ruleName`、`ruleRevision`、`ruleDescription`、`data`、`matched`、`trace`（文本过程）、`traceEntries`（结构化过程节点树）、`error`（规则校验或引擎错误，省略表示无错误）、`createdAt`。`traceEntries` 节点包含 `kind`（`group`、`condition`、`note`）、`message`、`passed` 与 `children`。
 
 ## 数据存储
 
@@ -166,6 +179,7 @@ CREATE TABLE IF NOT EXISTS rules (
 CREATE TABLE IF NOT EXISTS match_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     rule_id INTEGER NOT NULL,
+    scope TEXT NOT NULL DEFAULT '',
     rule_name TEXT NOT NULL,
     rule_revision INTEGER NOT NULL,
     rule_description TEXT NOT NULL,
@@ -178,7 +192,7 @@ CREATE TABLE IF NOT EXISTS match_logs (
 );
 ```
 
-`document` 保存 `rule.Document` 的 JSON 文本，包含 `version`、`scope` 与 `tokens`。`match_logs` 保存每次匹配的规则快照（编号、名称、修订号、描述）、输入数据 JSON、命中标记、文本过程、结构化过程节点树与引擎错误，规则删除后记录仍可查询。旧数据库启动时自动补充 `revision` 列并创建 `match_logs` 表。时间字段使用 UTC 的 RFC 3339 格式，前端按本地时区展示。数据库驱动为纯 Go 的 `modernc.org/sqlite`，无需 CGO。
+`document` 保存 `rule.Document` 的 JSON 文本，包含 `version`、`scope` 与 `tokens`。`match_logs` 保存每次匹配的规则快照（编号、作用域、名称、修订号、描述）、输入数据 JSON、命中标记、文本过程、结构化过程节点树与引擎错误，规则删除后记录仍可查询。旧数据库启动时自动补充规则 `revision` 列、创建 `match_logs` 表并补充其 `scope` 列。时间字段使用 UTC 的 RFC 3339 格式，前端按本地时区展示。数据库驱动为纯 Go 的 `modernc.org/sqlite`，无需 CGO。
 
 ## 测试与构建
 

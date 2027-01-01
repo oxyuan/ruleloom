@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react'
 import { errorMessage, fetchMatch } from '../api'
-import type { MatchField, MatchRecord, TraceEntry } from '../types'
+import { findScopeMeta } from '../ruleModel'
+import type { MatchRecord, MetaResponse, TraceEntry } from '../types'
 import { dataRows, formatMatchTime, matchStatus } from '../matchFormat'
 import { AlertCircleIcon } from './icons'
 
 interface Props {
   id: number
-  fields: MatchField[]
+  meta: MetaResponse | null
   onBack: () => void
 }
 
-export function MatchDetailPage({ id, fields, onBack }: Props) {
+export function MatchDetailPage({ id, meta, onBack }: Props) {
   const [record, setRecord] = useState<MatchRecord | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -64,6 +65,7 @@ export function MatchDetailPage({ id, fields, onBack }: Props) {
   }
 
   const status = matchStatus(record)
+  const fields = findScopeMeta(meta, record.scope)?.dataFields ?? []
   const inputRows = dataRows(record.data ?? {}, fields)
 
   return (
@@ -84,6 +86,7 @@ export function MatchDetailPage({ id, fields, onBack }: Props) {
         </div>
         <div className="match-result-rule">
           <span className="match-result-name">{record.ruleName}</span>
+          {record.scope && <span className="scope-badge">{record.scope}</span>}
           <span className="rule-id">
             #{record.ruleId} · 修订 {record.ruleRevision}
           </span>

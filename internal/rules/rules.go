@@ -38,10 +38,14 @@ type Field struct {
 	Options   []condition.Option `json:"options,omitempty"`
 }
 
+type Scope struct {
+	Name    condition.Scope
+	Runtime *ruleforge.Runtime
+	Fields  []Field
+}
+
 type Loaded struct {
-	*ruleforge.Runtime
-	Scope  condition.Scope
-	Fields []Field
+	scopes []Scope
 }
 
 func LoadFile(path string) (*Loaded, error) {
@@ -51,23 +55,63 @@ func LoadFile(path string) (*Loaded, error) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	var cfg Config
-	if err := decoder.Decode(&cfg); err != nil {
+	var configs []Config
+	if err := decoder.Decode(&configs); err != nil {
 		return nil, fmt.Errorf("解析规则配置失败: %w", err)
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("解析规则配置失败: 文件只能包含一个 JSON 对象")
+		return nil, fmt.Errorf("解析规则配置失败: 文件只能包含一个 JSON 数组")
 	}
-	return Build(cfg)
+	return Build(configs)
 }
 
-func Build(cfg Config) (*Loaded, error) {
+func Build(configs []Config) (*Loaded, error) {
+	if len(configs) == 0 {
+		return nil, fmt.Errorf("规则配置不能为空，至少包含一个作用域配置")
+	}
+	scopes := make([]Scope, 0, len(configs))
+	seen := make(map[string]struct{}, len(configs))
+	for index, cfg := range configs {
+		scope, err := buildScope(cfg)
+		if err != nil {
+			return nil, fmt.Errorf("第 %d 个作用域配置无效: %w", index+1, err)
+		}
+		name := string(scope.Name)
+		if _, ok := seen[name]; ok {
+			return nil, fmt.Errorf("第 %d 个作用域配置无效: 作用域重复: %s", index+1, name)
+		}
+		seen[name] = struct{}{}
+		scopes = append(scopes, scope)
+	}
+	return &Loaded{scopes: scopes}, nil
+}
+
+func (l *Loaded) Scopes() []Scope {
+	if l == nil {
+		return []Scope{}
+	}
+	return append([]Scope(nil), l.scopes...)
+}
+
+func (l *Loaded) FindScope(name string) (Scope, bool) {
+	if l == nil {
+		return Scope{}, false
+	}
+	for _, scope := range l.scopes {
+		if string(scope.Name) == name {
+			return scope, true
+		}
+	}
+	return Scope{}, false
+}
+
+func buildScope(cfg Config) (Scope, error) {
 	scope := strings.TrimSpace(cfg.Scope)
 	if scope == "" {
-		return nil, fmt.Errorf("规则配置缺少作用域 scope")
+		return Scope{}, fmt.Errorf("规则配置缺少作用域 scope")
 	}
 	if len(cfg.Conditions) == 0 {
-		return nil, fmt.Errorf("规则配置缺少条件列表 conditions")
+		return Scope{}, fmt.Errorf("规则配置缺少条件列表 conditions")
 	}
 	conditions := make([]condition.Condition, 0, len(cfg.Conditions))
 	fields := make([]Field, 0, len(cfg.Conditions))
@@ -75,13 +119,13 @@ func Build(cfg Config) (*Loaded, error) {
 	for index, item := range cfg.Conditions {
 		cond, err := buildCondition(scope, item)
 		if err != nil {
-			return nil, fmt.Errorf("第 %d 个条件配置无效: %w", index+1, err)
+			return Scope{}, fmt.Errorf("第 %d 个条件配置无效: %w", index+1, err)
 		}
 		conditions = append(conditions, cond)
 		field := fieldOf(item)
 		if existing, ok := fieldIndex[field.Key]; ok {
 			if fields[existing].Component != field.Component {
-				return nil, fmt.Errorf("第 %d 个条件配置无效: 数据字段 %s 组件冲突", index+1, field.Key)
+				return Scope{}, fmt.Errorf("第 %d 个条件配置无效: 数据字段 %s 组件冲突", index+1, field.Key)
 			}
 			continue
 		}
@@ -90,9 +134,9 @@ func Build(cfg Config) (*Loaded, error) {
 	}
 	runtime, err := ruleforge.New(conditions...)
 	if err != nil {
-		return nil, fmt.Errorf("初始化规则引擎失败: %w", err)
+		return Scope{}, fmt.Errorf("初始化规则引擎失败: %w", err)
 	}
-	return &Loaded{Runtime: runtime, Scope: condition.Scope(scope), Fields: fields}, nil
+	return Scope{Name: condition.Scope(scope), Runtime: runtime, Fields: fields}, nil
 }
 
 func resolveContextKey(cfg ConditionConfig) string {

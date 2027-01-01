@@ -1,7 +1,7 @@
 import type {
   MatchPayload,
   MatchRecord,
-  MetaPage,
+  MetaResponse,
   PreviewResult,
   RulePayload,
   RuleRecord,
@@ -51,14 +51,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T
 }
 
-export function fetchMeta(): Promise<MetaPage> {
-  return request<MetaPage>('/api/meta')
+export function fetchMeta(): Promise<MetaResponse> {
+  return request<MetaResponse>('/api/meta')
 }
 
-export function previewRule(tokens: Token[], signal?: AbortSignal): Promise<PreviewResult> {
+export function previewRule(scope: string, tokens: Token[], signal?: AbortSignal): Promise<PreviewResult> {
   return request<PreviewResult>('/api/preview', {
     method: 'POST',
-    body: JSON.stringify({ tokens }),
+    body: JSON.stringify({ scope, tokens }),
     signal,
   })
 }
