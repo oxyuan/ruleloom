@@ -62,7 +62,6 @@ export interface RuleRecord {
   name: string
   scope: string
   version: number
-  revision: number
   tokens: Token[]
   description: string
   createdAt: string
@@ -73,7 +72,18 @@ export interface RulePayload {
   name: string
   scope: string
   tokens: Token[]
-  revision?: number
+  version?: number
+}
+
+export interface RuleVersionRecord {
+  ruleId: number
+  version: number
+  currentVersion: number
+  name: string
+  scope: string
+  tokens: Token[]
+  description: string
+  createdAt: string
 }
 
 export interface PreviewResult {
@@ -94,7 +104,7 @@ export interface MatchRecord {
   ruleId: number
   scope: string
   ruleName: string
-  ruleRevision: number
+  ruleVersion: number
   ruleDescription: string
   data: MatchData
   matched: boolean

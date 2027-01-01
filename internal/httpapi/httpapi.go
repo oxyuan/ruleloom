@@ -45,10 +45,10 @@ type Server struct {
 }
 
 type ruleRequest struct {
-	Name     string       `json:"name"`
-	Scope    string       `json:"scope,omitempty"`
-	Tokens   []rule.Token `json:"tokens"`
-	Revision *int         `json:"revision,omitempty"`
+	Name    string       `json:"name"`
+	Scope   string       `json:"scope,omitempty"`
+	Tokens  []rule.Token `json:"tokens"`
+	Version *int         `json:"version,omitempty"`
 }
 
 type ruleResponse struct {
@@ -56,11 +56,21 @@ type ruleResponse struct {
 	Name        string       `json:"name"`
 	Scope       string       `json:"scope"`
 	Version     int          `json:"version"`
-	Revision    int          `json:"revision"`
 	Tokens      []rule.Token `json:"tokens"`
 	Description string       `json:"description"`
 	CreatedAt   string       `json:"createdAt"`
 	UpdatedAt   string       `json:"updatedAt"`
+}
+
+type ruleVersionResponse struct {
+	RuleID         int64        `json:"ruleId"`
+	Version        int          `json:"version"`
+	CurrentVersion int          `json:"currentVersion"`
+	Name           string       `json:"name"`
+	Scope          string       `json:"scope"`
+	Tokens         []rule.Token `json:"tokens"`
+	Description    string       `json:"description"`
+	CreatedAt      string       `json:"createdAt"`
 }
 
 type previewResponse struct {
@@ -93,7 +103,7 @@ type matchResponse struct {
 	RuleID          int64             `json:"ruleId"`
 	Scope           string            `json:"scope"`
 	RuleName        string            `json:"ruleName"`
-	RuleRevision    int               `json:"ruleRevision"`
+	RuleVersion     int               `json:"ruleVersion"`
 	RuleDescription string            `json:"ruleDescription"`
 	Data            json.RawMessage   `json:"data"`
 	Matched         bool              `json:"matched"`
@@ -121,6 +131,8 @@ func NewHandler(st *store.Store, staticDir string) (http.Handler, error) {
 	mux.HandleFunc("GET /api/rules", server.handleListRules)
 	mux.HandleFunc("POST /api/rules", server.handleCreateRule)
 	mux.HandleFunc("GET /api/rules/{id}", server.handleGetRule)
+	mux.HandleFunc("GET /api/rules/{id}/versions", server.handleListRuleVersions)
+	mux.HandleFunc("GET /api/rules/{id}/versions/{version}", server.handleGetRuleVersion)
 	mux.HandleFunc("PUT /api/rules/{id}", server.handleUpdateRule)
 	mux.HandleFunc("DELETE /api/rules/{id}", server.handleDeleteRule)
 	mux.HandleFunc("GET /api/matches", server.handleListMatches)
@@ -276,7 +288,8 @@ func (s *Server) handleCreateRule(w http.ResponseWriter, r *http.Request) {
 		writeRuleError(w, err)
 		return
 	}
-	created, err := s.store.Create(r.Context(), req.Name, doc)
+	description := render.Describe(scope.runtime.Engine(), doc.Tokens)
+	created, err := s.store.Create(r.Context(), req.Name, doc, description)
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -334,7 +347,8 @@ func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request) {
 		writeRuleError(w, err)
 		return
 	}
-	updated, err := s.store.Update(r.Context(), id, req.Name, doc, req.Revision)
+	description := render.Describe(scope.runtime.Engine(), doc.Tokens)
+	updated, err := s.store.Update(r.Context(), id, req.Name, doc, description, req.Version)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, store.ErrNotFound.Error())
 		return
@@ -404,7 +418,7 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 		RuleID:          record.ID,
 		Scope:           scope.value,
 		RuleName:        record.Name,
-		RuleRevision:    record.Revision,
+		RuleVersion:     record.Version,
 		RuleDescription: render.Describe(scope.runtime.Engine(), record.Document.Tokens),
 		Data:            data,
 	}
@@ -479,7 +493,7 @@ func toMatchResponse(record store.MatchLog) matchResponse {
 		RuleID:          record.RuleID,
 		Scope:           record.Scope,
 		RuleName:        record.RuleName,
-		RuleRevision:    record.RuleRevision,
+		RuleVersion:     record.RuleVersion,
 		RuleDescription: record.RuleDescription,
 		Data:            data,
 		Matched:         record.Matched,
@@ -550,8 +564,8 @@ func (s *Server) decodeRuleRequest(w http.ResponseWriter, r *http.Request) (rule
 		writeError(w, http.StatusBadRequest, "规则名称不能为空")
 		return req, false
 	}
-	if req.Revision != nil && *req.Revision <= 0 {
-		writeError(w, http.StatusBadRequest, "规则修订号必须为正整数")
+	if req.Version != nil && *req.Version <= 0 {
+		writeError(w, http.StatusBadRequest, "规则版本号必须为正整数")
 		return req, false
 	}
 	return req, true
@@ -579,12 +593,88 @@ func toResponse(state *configState, record store.Rule) ruleResponse {
 		ID:          record.ID,
 		Name:        record.Name,
 		Scope:       scopeName,
-		Version:     record.Document.Version,
-		Revision:    record.Revision,
+		Version:     record.Version,
 		Tokens:      tokens,
 		Description: description,
 		CreatedAt:   record.CreatedAt,
 		UpdatedAt:   record.UpdatedAt,
+	}
+}
+
+func (s *Server) handleListRuleVersions(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(w, r)
+	if !ok {
+		return
+	}
+	versions, err := s.store.ListVersions(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, store.ErrNotFound.Error())
+		return
+	}
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	currentVersion, err := s.store.CurrentVersion(r.Context(), id)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	state := s.currentConfig()
+	result := make([]ruleVersionResponse, 0, len(versions))
+	for _, version := range versions {
+		result = append(result, toVersionResponse(state, version, currentVersion))
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) handleGetRuleVersion(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(w, r)
+	if !ok {
+		return
+	}
+	version, err := strconv.Atoi(r.PathValue("version"))
+	if err != nil || version <= 0 {
+		writeError(w, http.StatusBadRequest, "无效的规则版本号")
+		return
+	}
+	record, err := s.store.GetVersion(r.Context(), id, version)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "规则版本不存在")
+		return
+	}
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	currentVersion, err := s.store.CurrentVersion(r.Context(), id)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toVersionResponse(s.currentConfig(), record, currentVersion))
+}
+
+func toVersionResponse(state *configState, record store.RuleVersion, currentVersion int) ruleVersionResponse {
+	tokens := record.Document.Tokens
+	if tokens == nil {
+		tokens = []rule.Token{}
+	}
+	description := record.Description
+	if description == "" {
+		if scope, ok := state.scope(record.Scope); ok {
+			description = render.Describe(scope.runtime.Engine(), tokens)
+		}
+	}
+	return ruleVersionResponse{
+		RuleID:         record.RuleID,
+		Version:        record.Version,
+		CurrentVersion: currentVersion,
+		Name:           record.Name,
+		Scope:          record.Scope,
+		Tokens:         tokens,
+		Description:    description,
+		CreatedAt:      record.CreatedAt,
 	}
 }
 

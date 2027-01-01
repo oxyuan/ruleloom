@@ -38,7 +38,7 @@ export function MatchCreatePage({
   const ruleOptions = rules.map((rule) => ({
     value: String(rule.id),
     label: rule.name,
-    hint: `#${rule.id} · ${rule.scope}`,
+    hint: `#${rule.id} · ${rule.scope} · v${rule.version}`,
   }))
 
   function handleRuleChange(next: string) {
@@ -200,6 +200,7 @@ export function MatchCreatePage({
           {selectedRule && (
             <p className="match-rule-preview">
               <span className="scope-badge">{selectedRule.scope}</span>
+              <span className="scope-badge">v{selectedRule.version}</span>
               <span>{selectedRule.description}</span>
             </p>
           )}

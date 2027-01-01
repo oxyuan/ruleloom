@@ -5,6 +5,7 @@ import type {
   PreviewResult,
   RulePayload,
   RuleRecord,
+  RuleVersionRecord,
   Token,
 } from './types'
 
@@ -87,6 +88,14 @@ export function createRule(payload: RulePayload): Promise<RuleRecord> {
     method: 'POST',
     body: JSON.stringify(payload),
   })
+}
+
+export function fetchRuleVersions(id: number): Promise<RuleVersionRecord[]> {
+  return request<RuleVersionRecord[]>(`/api/rules/${id}/versions`)
+}
+
+export function fetchRuleVersion(id: number, version: number): Promise<RuleVersionRecord> {
+  return request<RuleVersionRecord>(`/api/rules/${id}/versions/${version}`)
 }
 
 export function updateRule(id: number, payload: RulePayload): Promise<RuleRecord> {

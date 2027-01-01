@@ -3,6 +3,7 @@ import { errorMessage, fetchMatch } from '../api'
 import { findScopeMeta } from '../ruleModel'
 import type { MatchRecord, MetaResponse, TraceEntry } from '../types'
 import { dataRows, formatMatchTime, matchStatus } from '../matchFormat'
+import { RuleVersionsDialog } from './RuleVersionsDialog'
 import { AlertCircleIcon } from './icons'
 
 interface Props {
@@ -15,6 +16,7 @@ export function MatchDetailPage({ id, meta, onBack }: Props) {
   const [record, setRecord] = useState<MatchRecord | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
+  const [showVersions, setShowVersions] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -73,6 +75,9 @@ export function MatchDetailPage({ id, meta, onBack }: Props) {
       <div className="editor-toolbar">
         <span className="editor-context">匹配记录 #{record.id}</span>
         <div className="editor-actions">
+          <button type="button" className="text-button" onClick={() => setShowVersions(true)}>
+            查看规则版本
+          </button>
           <button type="button" className="text-button" onClick={onBack}>
             返回匹配记录
           </button>
@@ -88,7 +93,7 @@ export function MatchDetailPage({ id, meta, onBack }: Props) {
           <span className="match-result-name">{record.ruleName}</span>
           {record.scope && <span className="scope-badge">{record.scope}</span>}
           <span className="rule-id">
-            #{record.ruleId} · 修订 {record.ruleRevision}
+            #{record.ruleId} · 版本 v{record.ruleVersion}
           </span>
         </div>
         <p className="preview-summary">{record.ruleDescription}</p>
@@ -100,6 +105,15 @@ export function MatchDetailPage({ id, meta, onBack }: Props) {
         )}
         <p className="match-time">执行时间 {formatMatchTime(record.createdAt)}</p>
       </section>
+
+      {showVersions && (
+        <RuleVersionsDialog
+          meta={meta}
+          ruleId={record.ruleId}
+          initialVersion={record.ruleVersion}
+          onClose={() => setShowVersions(false)}
+        />
+      )}
 
       <section className="structure-section">
         <div className="section-head">

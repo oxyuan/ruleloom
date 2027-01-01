@@ -1,32 +1,38 @@
 # RuleLoom
 
-基于本地规则引擎 [ruleforge](https://github.com/oxyuan/ruleforge) 的规则编排应用。后端提供规则元数据、校验预览、规则增删改查与数据匹配接口，使用 SQLite 持久化；前端通过元数据渲染规则构建器，支持组合条件、符号、右值、逻辑连接符、分组与括号，并展示匹配结果与逐层求值过程。
+基于本地规则引擎 [ruleforge](https://github.com/oxyuan/ruleforge) 的规则编排应用。后端提供规则元数据、校验预览、数据匹配与规则增删改查接口，使用 SQLite 持久化并保存规则版本快照；前端通过元数据渲染规则构建器，支持组合条件、符号、右值、逻辑连接符、分组与括号，并展示匹配结果与逐层求值过程。每次规则新增或编辑生成新版本，匹配记录绑定对应版本，规则变更后历史匹配仍可追溯原版本。
 
 ## 界面展示
 
 ### 规则库
 
-主导航包含“规则库”“匹配记录”与“规则配置”，新建规则入口位于规则库页面右上角。列表单列展示已保存规则的名称、作用域、可读表达式、条件数量与更新时间，支持搜索、新建、编辑与删除。
+主导航包含“规则库”“匹配记录”与“规则配置”，新建规则入口位于规则库页面右上角。列表仅展示每条规则的最新版本，单列展示已保存规则的名称、作用域、版本、可读表达式、条件数量与更新时间，支持搜索、新建、编辑与删除。
 
 ![规则库](docs/screenshots/rules.png)
 
 ### 规则编辑与实时预览
 
-按分组结构编辑条件，新建时可选择作用域，编辑时作用域只读；实时展示表达式与引擎描述，并显示校验状态。
+按分组结构编辑条件，新建时可选择作用域，编辑时作用域只读并显示当前版本；实时展示表达式与引擎描述，并显示校验状态。编辑页可打开版本记录查看历史版本快照。
 
 ![规则编辑](docs/screenshots/editor.png)
 
 ### 新建匹配
 
-通过自定义下拉选择规则，按所选规则作用域的数据字段填写枚举、整数与日期。
+通过自定义下拉选择规则最新版本，按所选规则作用域的数据字段填写枚举、整数与日期。
 
 ![新建匹配](docs/screenshots/match-create.png)
 
 ### 匹配详情
 
-展示匹配结果、规则作用域、输入数据与结构化求值过程，枚举值在求值步骤中同时展示名称与编码。
+展示匹配结果、规则作用域、匹配时使用的规则版本、输入数据与结构化求值过程，枚举值在求值步骤中同时展示名称与编码；可打开该版本的规则快照，规则后续编辑不影响历史记录展示。
 
 ![匹配详情](docs/screenshots/match-detail.png)
+
+### 规则版本记录
+
+匹配详情与规则编辑页可打开版本记录，按版本查看名称、作用域、可读表达式与创建时间；历史版本标注与当前最新版本一并展示。
+
+![规则版本记录](docs/screenshots/versions.png)
 
 ### 规则配置
 
@@ -102,14 +108,22 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 
 ## 页面与交互
 
-- 规则列表页 `/`：展示规则的可读表达式、作用域、条件数量与更新时间，支持按名称、作用域或内容搜索、编辑与删除；新建规则仅通过页面右上角的“新建规则”入口进入，搜索条件跨编辑页保留，加载失败可重试。
-- 规则编辑页 `/new`、`/rules/{id}/edit`：新建时可选择作用域，切换作用域会重置规则结构并加载对应条件；编辑时作用域只读。按分组结构编辑条件，分组自动转换为括号 Token；实时预览展示表达式与引擎描述，整数值在本地即时校验，服务端校验失败时高亮出错位置。
-- 匹配记录页 `/matches`：按编号倒序展示已执行的匹配记录，包含命中状态、规则名称、作用域、匹配数据摘要与执行时间，支持按规则名称、作用域、描述、数据与过程文本搜索。
-- 新建匹配页 `/matches/new`：通过自定义下拉选择已保存规则，按所选规则作用域的数据字段填写枚举多选、整数与日期，提交后执行匹配并跳转到详情。
-- 匹配详情页 `/matches/{id}`：展示匹配结果、规则作用域、规则描述、输入数据与结构化求值过程，枚举值在求值步骤中按“名称(编码)”展示，记录命中或未命中及引擎错误。
+- 规则列表页 `/`：仅展示每条规则的最新版本，包含可读表达式、作用域、版本号、条件数量与更新时间，支持按名称、作用域或内容搜索、编辑与删除；新建规则仅通过页面右上角的“新建规则”入口进入，搜索条件跨编辑页保留，加载失败可重试。
+- 规则编辑页 `/new`、`/rules/{id}/edit`：新建时可选择作用域，切换作用域会重置规则结构并加载对应条件；编辑时作用域只读并展示当前版本号，可打开“版本记录”查看各版本快照。按分组结构编辑条件，分组自动转换为括号 Token；实时预览展示表达式与引擎描述，整数值在本地即时校验，服务端校验失败时高亮出错位置。
+- 匹配记录页 `/matches`：按编号倒序展示已执行的匹配记录，包含命中状态、规则名称、规则版本、作用域、匹配数据摘要与执行时间，支持按规则名称、作用域、描述、数据与过程文本搜索。
+- 新建匹配页 `/matches/new`：通过自定义下拉选择已保存规则的最新版本，按所选规则作用域的数据字段填写枚举多选、整数与日期，提交后执行匹配并跳转到详情。
+- 匹配详情页 `/matches/{id}`：展示匹配结果、规则作用域、匹配时的规则版本、规则描述、输入数据与结构化求值过程，枚举值在求值步骤中按“名称(编码)”展示，记录命中或未命中及引擎错误；可打开规则版本记录查看原版本快照。
 - 规则配置页 `/config`：从数据库读取当前规则集 JSON，支持编辑、重置与保存；保存成功后立即刷新元数据与规则列表，非法配置显示服务端校验错误。
 - 未保存修改在页面导航、浏览器前进后退、刷新与关闭时都会提示。
-- 编辑已有规则时携带修订号更新，其他编辑者已修改同一规则时返回 `409` 并提示刷新。
+- 编辑已有规则时携带当前版本号更新，其他编辑者已修改同一规则时返回 `409` 并提示刷新；每次成功编辑生成新版本，历史版本保持只读。
+
+## 规则版本与匹配追溯
+
+- 新增规则创建版本 1；每次编辑保存生成下一个版本，版本号在同一规则内从 1 递增且不复用。
+- 每个版本保存当时的规则名称、作用域、Tokens 文档、可读表达式与创建时间；规则变更不会覆盖历史版本记录。
+- 规则列表、`GET /api/rules` 与匹配选择仅返回当前最新版本；历史版本通过版本列表与指定版本接口读取。
+- 每次匹配读取规则当前版本快照并记录 `ruleVersion`，命中结果按该版本判定；后续编辑产生新版本不会改变已有匹配记录关联的版本、名称与描述。
+- 删除规则采用归档方式，规则从列表与匹配选择中移除，历史版本与匹配记录仍可追溯。
 
 ## HTTP 接口
 
@@ -119,11 +133,13 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 | `GET` | `/api/config` | 读取数据库中的规则集配置 JSON 数组 |
 | `PUT` | `/api/config` | 校验并保存规则集配置，成功后立即生效 |
 | `POST` | `/api/preview` | 按作用域校验规则并返回中文描述 |
-| `GET` | `/api/rules` | 按创建编号倒序返回规则列表 |
-| `POST` | `/api/rules` | 按作用域校验并保存规则，返回 `201` |
-| `GET` | `/api/rules/{id}` | 读取单条规则 |
-| `PUT` | `/api/rules/{id}` | 校验并更新规则，作用域不可修改 |
-| `DELETE` | `/api/rules/{id}` | 删除规则，返回 `204` |
+| `GET` | `/api/rules` | 按创建编号倒序返回各规则最新版本 |
+| `POST` | `/api/rules` | 按作用域校验并保存规则初始版本，返回 `201` |
+| `GET` | `/api/rules/{id}` | 读取规则最新版本 |
+| `GET` | `/api/rules/{id}/versions` | 按版本倒序返回规则的版本列表 |
+| `GET` | `/api/rules/{id}/versions/{version}` | 读取指定版本快照 |
+| `PUT` | `/api/rules/{id}` | 校验并保存为新版本，作用域不可修改 |
+| `DELETE` | `/api/rules/{id}` | 归档规则，返回 `204` |
 | `GET` | `/api/matches` | 按编号倒序返回匹配记录列表 |
 | `POST` | `/api/matches` | 对指定规则执行数据匹配并保存日志，返回 `201` |
 | `GET` | `/api/matches/{id}` | 读取单条匹配记录 |
@@ -134,7 +150,7 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 {
   "name": "加急订单处理",
   "scope": "order",
-  "revision": 1,
+  "version": 1,
   "tokens": [
     { "kind": "condition", "value": "1" },
     { "kind": "operator", "value": "13" },
@@ -149,7 +165,9 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 }
 ```
 
-规则响应字段：`id`、`name`、`scope`、`version`（文档 schema 版本）、`revision`（修订号，每次更新递增）、`tokens`、`description`、`createdAt`、`updatedAt`。创建规则必须提供已配置的 `scope`；更新规则时携带与原规则不同的 `scope` 返回 `400`。`PUT` 携带 `revision` 时执行乐观并发校验，修订号过期返回 `409`；省略时按无条件更新处理。
+规则响应字段：`id`、`name`、`scope`、`version`（规则版本号，新建为 1，每次编辑递增）、`tokens`、`description`、`createdAt`、`updatedAt`。创建规则必须提供已配置的 `scope`；更新规则时携带与原规则不同的 `scope` 返回 `400`。`PUT` 携带 `version` 时执行乐观并发校验，版本过期返回 `409`；省略时按无条件更新处理。
+
+版本响应字段：`ruleId`、`version`、`currentVersion`（规则当前最新版本号）、`name`、`scope`、`tokens`、`description`、`createdAt`。`GET /api/rules/{id}/versions` 返回版本数组（按版本倒序），`GET /api/rules/{id}/versions/{version}` 返回单个版本快照；规则归档后版本接口仍可读取。版本快照使用保存时的可读表达式，历史配置变更不会改变已保存版本的描述。
 
 预览请求体包含 `scope` 与 `tokens`；缺少或未知作用域返回 `400`。
 
@@ -181,9 +199,9 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 }
 ```
 
-`data` 的键必须为规则所属作用域中的数据字段，未知字段返回 `400`。`select` 与 `input` 字段接受整数或整数数组，`select` 值必须属于选项范围；`datepicker` 字段接受日期字符串或日期字符串数组。空字段或缺省字段按实际值为空参与匹配。
+`data` 的键必须为规则所属作用域中的数据字段，未知字段返回 `400`。`select` 与 `input` 字段接受整数或整数数组，`select` 值必须属于选项范围；`datepicker` 字段接受日期字符串或日期字符串数组。空字段或缺省字段按实际值为空参与匹配。匹配始终使用规则当前最新版本，并在 `ruleVersion` 中记录本次匹配使用的版本号。
 
-匹配响应字段：`id`、`ruleId`、`scope`、`ruleName`、`ruleRevision`、`ruleDescription`、`data`、`matched`、`trace`（文本过程）、`traceEntries`（结构化过程节点树）、`error`（规则校验或引擎错误，省略表示无错误）、`createdAt`。`traceEntries` 节点包含 `kind`（`group`、`condition`、`note`）、`message`、`passed` 与 `children`。
+匹配响应字段：`id`、`ruleId`、`scope`、`ruleName`、`ruleVersion`（匹配时的规则版本号）、`ruleDescription`、`data`、`matched`、`trace`（文本过程）、`traceEntries`（结构化过程节点树）、`error`（规则校验或引擎错误，省略表示无错误）、`createdAt`。`traceEntries` 节点包含 `kind`（`group`、`condition`、`note`）、`message`、`passed` 与 `children`。
 
 ## 数据存储
 
@@ -194,9 +212,24 @@ CREATE TABLE IF NOT EXISTS rules (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     document TEXT NOT NULL,
-    revision INTEGER NOT NULL DEFAULT 1,
+    version INTEGER NOT NULL DEFAULT 1,
+    archived_at TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+```
+
+```sql
+CREATE TABLE IF NOT EXISTS rule_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rule_id INTEGER NOT NULL,
+    version INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    document TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    UNIQUE(rule_id, version)
 );
 ```
 
@@ -206,7 +239,7 @@ CREATE TABLE IF NOT EXISTS match_logs (
     rule_id INTEGER NOT NULL,
     scope TEXT NOT NULL DEFAULT '',
     rule_name TEXT NOT NULL,
-    rule_revision INTEGER NOT NULL,
+    rule_version INTEGER NOT NULL,
     rule_description TEXT NOT NULL,
     data TEXT NOT NULL,
     matched INTEGER NOT NULL,
@@ -225,7 +258,7 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 ```
 
-`settings` 表以 `ruleset` 为键保存规则集配置 JSON 文本，`updated_at` 记录最近保存时间。`document` 保存 `rule.Document` 的 JSON 文本，包含 `version`、`scope` 与 `tokens`。`match_logs` 保存每次匹配的规则快照（编号、作用域、名称、修订号、描述）、输入数据 JSON、命中标记、文本过程、结构化过程节点树与引擎错误，规则删除后记录仍可查询。旧数据库启动时自动补充规则 `revision` 列、创建 `match_logs` 表并补充其 `scope` 列，同时创建 `settings` 表。时间字段使用 UTC 的 RFC 3339 格式，前端按本地时区展示。数据库驱动为纯 Go 的 `modernc.org/sqlite`，无需 CGO。
+`settings` 表以 `ruleset` 为键保存规则集配置 JSON 文本，`updated_at` 记录最近保存时间。`rules` 保存每条规则的最新内容与版本指针，`archived_at` 非空表示规则已归档；`rule_versions` 以 `(rule_id, version)` 唯一保存不可变版本快照，`document` 为 `rule.Document` 的 JSON 文本，包含文档格式版本、`scope` 与 `tokens`，`description` 为保存时的可读表达式。`match_logs` 记录每次匹配使用的规则版本与规则快照（编号、作用域、名称、版本号、描述）、输入数据 JSON、命中标记、文本过程、结构化过程节点树与引擎错误；规则编辑或归档后记录仍可查询。旧数据库启动时自动将规则 `revision` 列迁移为 `version`、补充 `archived_at` 列，创建 `rule_versions` 表并按现有规则当前版本补齐快照，将 `match_logs.rule_revision` 列迁移为 `rule_version` 并补充 `scope` 列，同时创建 `settings` 表。时间字段使用 UTC 的 RFC 3339 格式，前端按本地时区展示。数据库驱动为纯 Go 的 `modernc.org/sqlite`，无需 CGO。
 
 ## 测试与构建
 

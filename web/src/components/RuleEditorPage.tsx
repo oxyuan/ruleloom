@@ -24,6 +24,7 @@ import type { MetaResponse, RulePayload, RuleRecord } from '../types'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ExpressionFlow } from './ExpressionFlow'
 import { GroupEditor } from './GroupEditor'
+import { RuleVersionsDialog } from './RuleVersionsDialog'
 import { SelectMenu } from './SelectMenu'
 import { AlertCircleIcon } from './icons'
 
@@ -51,7 +52,8 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
   const [nameError, setNameError] = useState('')
   const [scope, setScope] = useState(() => meta.scopes[0]?.value ?? '')
   const [items, setItems] = useState<RuleItem[]>(() => [emptyComparison()])
-  const [revision, setRevision] = useState<number | null>(null)
+  const [version, setVersion] = useState<number | null>(null)
+  const [showVersions, setShowVersions] = useState(false)
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState('')
   const [preview, setPreview] = useState('')
@@ -82,7 +84,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
         setName(rule.name)
         setItems(parsed)
         setScope(ruleScope)
-        setRevision(rule.revision)
+        setVersion(rule.version)
         initialSnapshot.current = snapshotOf(rule.name, parsed, ruleScope)
         setLoading(false)
       })
@@ -201,7 +203,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
         name: trimmedName,
         scope,
         tokens: toTokens(items),
-        ...(ruleId === null ? {} : { revision: revision ?? undefined }),
+        ...(ruleId === null ? {} : { version: version ?? undefined }),
       }
       const saved = ruleId === null ? await createRule(payload) : await updateRule(ruleId, payload)
       onSaved(saved, ruleId === null)
@@ -217,7 +219,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
     }
   }
 
-  const context = ruleId === null ? '新建规则' : `编辑规则 #${ruleId}`
+  const context = ruleId === null ? '新建规则' : version === null ? `编辑规则 #${ruleId}` : `编辑规则 #${ruleId} · v${version}`
 
   if (loading) {
     return (
@@ -269,6 +271,11 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
       <div className="editor-toolbar">
         <span className="editor-context">{context}</span>
         <div className="editor-actions">
+          {ruleId !== null && (
+            <button type="button" className="text-button" onClick={() => setShowVersions(true)}>
+              版本记录
+            </button>
+          )}
           <button type="button" className="text-button" onClick={leave}>
             取消
           </button>
@@ -343,6 +350,15 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
           </p>
         )}
       </form>
+
+      {showVersions && ruleId !== null && (
+        <RuleVersionsDialog
+          meta={meta}
+          ruleId={ruleId}
+          initialVersion={version ?? undefined}
+          onClose={() => setShowVersions(false)}
+        />
+      )}
 
       {pendingLeave && (
         <ConfirmDialog

@@ -384,7 +384,7 @@ export function App() {
       {pendingDelete && (
         <ConfirmDialog
           title="删除规则"
-          description={`确定删除规则「${pendingDelete.name}」？删除后无法恢复。`}
+          description={`确定删除规则「${pendingDelete.name}」？规则将从规则库移除，历史匹配记录与版本快照仍会保留。`}
           confirmLabel="删除"
           danger
           busy={deleting}

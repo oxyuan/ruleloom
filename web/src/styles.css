@@ -1123,6 +1123,119 @@ input.title-input:focus {
   margin-top: 10px;
 }
 
+.version-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(760px, 100%);
+  max-height: min(82vh, 760px);
+  padding: 24px;
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.22);
+}
+
+.version-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.version-dialog-head h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.version-dialog-head p {
+  margin: 4px 0 0;
+  color: var(--faint);
+  font-size: 12.5px;
+}
+
+.version-dialog-body {
+  display: flex;
+  gap: 18px;
+  min-height: 0;
+  flex: 1;
+}
+
+.version-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 0 0 190px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: auto;
+}
+
+.version-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 10px;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+}
+
+.version-item:hover,
+.version-item.active {
+  background: var(--soft);
+}
+
+.version-item.active {
+  font-weight: 600;
+}
+
+.version-time {
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.version-detail {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: var(--soft);
+  overflow: auto;
+}
+
+.version-detail h4 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+
+.version-meta {
+  margin: 0;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.version-description {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
 .dialog-actions .primary-button,
 .dialog-actions .secondary-button,
 .dialog-actions .danger-button {
@@ -1598,6 +1711,25 @@ input.title-input:focus {
 
   .editor-toolbar {
     flex-wrap: wrap;
+  }
+
+  .version-dialog {
+    padding: 18px;
+  }
+
+  .version-dialog-body {
+    flex-direction: column;
+  }
+
+  .version-list {
+    flex: 0 0 auto;
+    flex-direction: row;
+    overflow-x: auto;
+  }
+
+  .version-item {
+    width: auto;
+    white-space: nowrap;
   }
 
   input.title-input {

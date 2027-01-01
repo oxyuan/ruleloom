@@ -131,7 +131,7 @@ export function MatchListPage({
               </div>
               <div className="rule-aside">
                 <span className="rule-meta">
-                  记录 #{record.id} · 修订 {record.ruleRevision} · {formatMatchTime(record.createdAt)}
+                  记录 #{record.id} · 版本 v{record.ruleVersion} · {formatMatchTime(record.createdAt)}
                 </span>
                 <div className="rule-actions">
                   <button type="button" className="text-action" onClick={() => onOpen(record)}>

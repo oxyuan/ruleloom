@@ -126,7 +126,9 @@ export function RuleListPage({
                 <div className="rule-head">
                   <h3>{rule.name}</h3>
                   <span className="scope-badge">{rule.scope}</span>
-                  <span className="rule-id">#{rule.id}</span>
+                  <span className="rule-id">
+                    #{rule.id} · v{rule.version}
+                  </span>
                 </div>
                 <ExpressionFlow tokens={expression} emptyText={rule.description} className="rule-expression" />
               </div>

@@ -22,10 +22,10 @@ import (
 )
 
 type rulePayload struct {
-	Name     string       `json:"name"`
-	Scope    string       `json:"scope,omitempty"`
-	Tokens   []rule.Token `json:"tokens"`
-	Revision *int         `json:"revision,omitempty"`
+	Name    string       `json:"name"`
+	Scope   string       `json:"scope,omitempty"`
+	Tokens  []rule.Token `json:"tokens"`
+	Version *int         `json:"version,omitempty"`
 }
 
 type ruleResponse struct {
@@ -33,11 +33,21 @@ type ruleResponse struct {
 	Name        string       `json:"name"`
 	Scope       string       `json:"scope"`
 	Version     int          `json:"version"`
-	Revision    int          `json:"revision"`
 	Tokens      []rule.Token `json:"tokens"`
 	Description string       `json:"description"`
 	CreatedAt   string       `json:"createdAt"`
 	UpdatedAt   string       `json:"updatedAt"`
+}
+
+type ruleVersionResponse struct {
+	RuleID         int64        `json:"ruleId"`
+	Version        int          `json:"version"`
+	CurrentVersion int          `json:"currentVersion"`
+	Name           string       `json:"name"`
+	Scope          string       `json:"scope"`
+	Tokens         []rule.Token `json:"tokens"`
+	Description    string       `json:"description"`
+	CreatedAt      string       `json:"createdAt"`
 }
 
 type errorResponse struct {
@@ -546,7 +556,7 @@ func TestRuleCRUD(t *testing.T) {
 		t.Fatalf("创建规则失败: %d %s", status, raw)
 	}
 	created := decode[ruleResponse](t, raw)
-	if created.ID <= 0 || created.Name != "加急订单" || created.Scope != "order" || created.Version != 1 || created.Revision != 1 {
+	if created.ID <= 0 || created.Name != "加急订单" || created.Scope != "order" || created.Version != 1 {
 		t.Fatalf("创建结果不正确: %+v", created)
 	}
 	if len(created.Tokens) != 3 || created.CreatedAt == "" || created.UpdatedAt == "" {
@@ -579,33 +589,69 @@ func TestRuleCRUD(t *testing.T) {
 		rule.NewOperatorToken(rule.OpAnd),
 		rule.NewConditionToken(3), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("2"),
 	}
-	revision := created.Revision
+	version := created.Version
 	status, raw = doJSON(t, http.MethodPut, server.URL+"/api/rules/1", rulePayload{
-		Name:     "加急已完成订单",
-		Scope:    "order",
-		Tokens:   updatedTokens,
-		Revision: &revision,
+		Name:    "加急已完成订单",
+		Scope:   "order",
+		Tokens:  updatedTokens,
+		Version: &version,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("更新规则失败: %d %s", status, raw)
 	}
 	updated := decode[ruleResponse](t, raw)
-	if updated.ID != created.ID || updated.Name != "加急已完成订单" || len(updated.Tokens) != 7 || updated.Revision != revision+1 {
+	if updated.ID != created.ID || updated.Name != "加急已完成订单" || len(updated.Tokens) != 7 || updated.Version != version+1 {
 		t.Fatalf("更新结果不正确: %+v", updated)
 	}
 	status, raw = doJSON(t, http.MethodPut, server.URL+"/api/rules/1", rulePayload{
-		Name:     "过期更新",
-		Tokens:   updatedTokens,
-		Revision: &revision,
+		Name:    "过期更新",
+		Tokens:  updatedTokens,
+		Version: &version,
 	})
 	if status != http.StatusConflict {
-		t.Fatalf("过期修订号应返回 409: %d %s", status, raw)
+		t.Fatalf("过期版本号应返回 409: %d %s", status, raw)
 	}
 	if updated.CreatedAt != created.CreatedAt {
 		t.Fatalf("更新时间不应修改创建时间: %+v", updated)
 	}
 	if !strings.Contains(updated.Description, "状态") || !strings.Contains(updated.Description, "&&") {
 		t.Fatalf("更新后描述不正确: %s", updated.Description)
+	}
+
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/rules/1/versions", nil)
+	if status != http.StatusOK {
+		t.Fatalf("读取版本列表失败: %d %s", status, raw)
+	}
+	versions := decode[[]ruleVersionResponse](t, raw)
+	if len(versions) != 2 || versions[0].Version != 2 || versions[0].CurrentVersion != 2 || versions[1].Version != 1 {
+		t.Fatalf("版本列表不正确: %+v", versions)
+	}
+	if versions[1].Name != "加急订单" || len(versions[1].Tokens) != 3 || !strings.Contains(versions[1].Description, "加急") {
+		t.Fatalf("初始版本快照不正确: %+v", versions[1])
+	}
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/rules/1/versions/1", nil)
+	if status != http.StatusOK {
+		t.Fatalf("读取指定版本失败: %d %s", status, raw)
+	}
+	oldVersion := decode[ruleVersionResponse](t, raw)
+	if oldVersion.Version != 1 || oldVersion.CurrentVersion != 2 || oldVersion.Name != "加急订单" || len(oldVersion.Tokens) != 3 {
+		t.Fatalf("历史版本详情不正确: %+v", oldVersion)
+	}
+	status, _ = doJSON(t, http.MethodGet, server.URL+"/api/rules/1/versions/9", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("不存在的版本应返回 404: %d", status)
+	}
+	status, _ = doJSON(t, http.MethodGet, server.URL+"/api/rules/1/versions/abc", nil)
+	if status != http.StatusBadRequest {
+		t.Fatalf("非法版本号应返回 400: %d", status)
+	}
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/rules", nil)
+	if status != http.StatusOK {
+		t.Fatalf("读取列表失败: %d %s", status, raw)
+	}
+	list = decode[[]ruleResponse](t, raw)
+	if len(list) != 1 || list[0].Version != 2 || list[0].Name != updated.Name {
+		t.Fatalf("更新后列表只应展示最新版本: %+v", list)
 	}
 
 	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
@@ -737,7 +783,7 @@ type matchResponse struct {
 	RuleID          int64             `json:"ruleId"`
 	Scope           string            `json:"scope"`
 	RuleName        string            `json:"ruleName"`
-	RuleRevision    int               `json:"ruleRevision"`
+	RuleVersion     int               `json:"ruleVersion"`
 	RuleDescription string            `json:"ruleDescription"`
 	Data            map[string]any    `json:"data"`
 	Matched         bool              `json:"matched"`
@@ -797,7 +843,7 @@ func TestMatchEndpointAndLogs(t *testing.T) {
 		t.Fatalf("执行匹配失败: %d %s", status, raw)
 	}
 	hit := decode[matchResponse](t, raw)
-	if hit.ID <= 0 || !hit.Matched || hit.Error != "" || hit.RuleID != created.ID || hit.RuleName != "加急高分订单" || hit.Scope != "order" {
+	if hit.ID <= 0 || !hit.Matched || hit.Error != "" || hit.RuleID != created.ID || hit.RuleName != "加急高分订单" || hit.Scope != "order" || hit.RuleVersion != 1 {
 		t.Fatalf("命中结果不正确: %+v", hit)
 	}
 	if !strings.Contains(hit.Trace, "标签") || !strings.Contains(hit.Trace, "评分") || len(hit.TraceEntries) == 0 {
@@ -897,6 +943,115 @@ func TestMatchEndpointAndLogs(t *testing.T) {
 	}
 }
 
+func TestMatchTraceabilityAcrossRuleVersions(t *testing.T) {
+	server := newTestServer(t)
+
+	tagUrgent := []rule.Token{
+		rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("2"),
+	}
+	status, raw := doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
+		Name:   "加急订单",
+		Scope:  "order",
+		Tokens: tagUrgent,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("创建规则失败: %d %s", status, raw)
+	}
+	created := decode[ruleResponse](t, raw)
+
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/matches", map[string]any{
+		"ruleId": created.ID,
+		"data":   map[string]any{"tags": []int{2}},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("执行初始版本匹配失败: %d %s", status, raw)
+	}
+	oldMatch := decode[matchResponse](t, raw)
+	if !oldMatch.Matched || oldMatch.RuleVersion != 1 || oldMatch.RuleName != "加急订单" {
+		t.Fatalf("初始版本匹配记录不正确: %+v", oldMatch)
+	}
+
+	tagNormal := []rule.Token{
+		rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("1"),
+	}
+	version := created.Version
+	status, raw = doJSON(t, http.MethodPut, server.URL+"/api/rules/1", rulePayload{
+		Name:    "常规订单",
+		Scope:   "order",
+		Tokens:  tagNormal,
+		Version: &version,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("更新规则失败: %d %s", status, raw)
+	}
+	updated := decode[ruleResponse](t, raw)
+	if updated.Version != 2 {
+		t.Fatalf("更新后应为版本 2: %+v", updated)
+	}
+
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/rules", nil)
+	if status != http.StatusOK {
+		t.Fatalf("读取规则列表失败: %d %s", status, raw)
+	}
+	rules := decode[[]ruleResponse](t, raw)
+	if len(rules) != 1 || rules[0].Version != 2 || rules[0].Name != "常规订单" {
+		t.Fatalf("规则列表应只展示最新版本: %+v", rules)
+	}
+
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/matches/"+strconv.FormatInt(oldMatch.ID, 10), nil)
+	if status != http.StatusOK {
+		t.Fatalf("读取历史匹配记录失败: %d %s", status, raw)
+	}
+	reloaded := decode[matchResponse](t, raw)
+	if reloaded.RuleVersion != 1 || reloaded.RuleName != "加急订单" || !strings.Contains(reloaded.RuleDescription, "加急") {
+		t.Fatalf("规则变更后历史匹配记录应保留原版本信息: %+v", reloaded)
+	}
+
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/rules/1/versions/1", nil)
+	if status != http.StatusOK {
+		t.Fatalf("读取历史版本失败: %d %s", status, raw)
+	}
+	oldVersion := decode[ruleVersionResponse](t, raw)
+	if oldVersion.Version != 1 || oldVersion.CurrentVersion != 2 || oldVersion.Name != "加急订单" || len(oldVersion.Tokens) != 3 || oldVersion.Tokens[2].Value != "2" {
+		t.Fatalf("历史版本内容不正确: %+v", oldVersion)
+	}
+	if !strings.Contains(oldVersion.Description, "加急") {
+		t.Fatalf("历史版本描述不正确: %s", oldVersion.Description)
+	}
+
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/matches", map[string]any{
+		"ruleId": created.ID,
+		"data":   map[string]any{"tags": []int{2}},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("执行最新版本匹配失败: %d %s", status, raw)
+	}
+	newMatch := decode[matchResponse](t, raw)
+	if newMatch.Matched || newMatch.RuleVersion != 2 || newMatch.RuleName != "常规订单" {
+		t.Fatalf("最新版本匹配应使用版本 2: %+v", newMatch)
+	}
+
+	status, _ = doJSON(t, http.MethodDelete, server.URL+"/api/rules/1", nil)
+	if status != http.StatusNoContent {
+		t.Fatalf("删除规则失败: %d", status)
+	}
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/rules/1/versions/1", nil)
+	if status != http.StatusOK {
+		t.Fatalf("删除规则后仍应能追溯历史版本: %d %s", status, raw)
+	}
+	status, _ = doJSON(t, http.MethodPost, server.URL+"/api/matches", map[string]any{
+		"ruleId": created.ID,
+		"data":   map[string]any{"tags": []int{1}},
+	})
+	if status != http.StatusNotFound {
+		t.Fatalf("已删除规则不应继续参与匹配: %d", status)
+	}
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/matches/"+strconv.FormatInt(oldMatch.ID, 10), nil)
+	if status != http.StatusOK || decode[matchResponse](t, raw).RuleVersion != 1 {
+		t.Fatalf("删除规则后历史匹配记录仍应可读: %d %s", status, raw)
+	}
+}
+
 func TestMultiScopeRules(t *testing.T) {
 	server := newTestServer(t)
 
@@ -942,12 +1097,12 @@ func TestMultiScopeRules(t *testing.T) {
 		t.Fatalf("invoice 作用域不应接受 order 条件码: %d %s", status, raw)
 	}
 
-	revision := created.Revision
+	version := created.Version
 	status, raw = doJSON(t, http.MethodPut, server.URL+"/api/rules/1", rulePayload{
-		Name:     "大额发票",
-		Scope:    "order",
-		Tokens:   invoiceTokens,
-		Revision: &revision,
+		Name:    "大额发票",
+		Scope:   "order",
+		Tokens:  invoiceTokens,
+		Version: &version,
 	})
 	if status != http.StatusBadRequest || !strings.Contains(string(raw), "作用域不可修改") {
 		t.Fatalf("修改作用域应返回 400: %d %s", status, raw)
@@ -956,10 +1111,10 @@ func TestMultiScopeRules(t *testing.T) {
 		rule.NewConditionToken(2), rule.NewOperatorToken(rule.OpGreaterThanOrEqual), rule.NewValueToken("200"),
 	}
 	status, raw = doJSON(t, http.MethodPut, server.URL+"/api/rules/1", rulePayload{
-		Name:     "超大额发票",
-		Scope:    "invoice",
-		Tokens:   updatedTokens,
-		Revision: &revision,
+		Name:    "超大额发票",
+		Scope:   "invoice",
+		Tokens:  updatedTokens,
+		Version: &version,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("更新 invoice 规则失败: %d %s", status, raw)
