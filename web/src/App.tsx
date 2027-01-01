@@ -220,7 +220,7 @@ export function App() {
           <nav className="site-nav" aria-label="主导航">
             <a
               href="/"
-              className={route.name === 'list' || route.name === 'edit' ? 'active' : ''}
+              className={route.name === 'list' || route.name === 'create' || route.name === 'edit' ? 'active' : ''}
               onClick={(event) => {
                 if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
                 event.preventDefault()
@@ -228,17 +228,6 @@ export function App() {
               }}
             >
               规则库
-            </a>
-            <a
-              href="/new"
-              className={route.name === 'create' ? 'active' : ''}
-              onClick={(event) => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
-                event.preventDefault()
-                requestNavigate('/new')
-              }}
-            >
-              新建规则
             </a>
             <a
               href="/matches"
