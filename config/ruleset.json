@@ -1,0 +1,59 @@
+{
+  "scope": "order",
+  "conditions": [
+    {
+      "code": 1,
+      "label": "标签",
+      "component": "select",
+      "operators": ["=", "≠", "in", "not in"],
+      "options": [
+        { "value": "1", "label": "常规" },
+        { "value": "2", "label": "加急" },
+        { "value": "3", "label": "夜间" },
+        { "value": "8", "label": "归档" }
+      ],
+      "contextKey": "tags"
+    },
+    {
+      "code": 2,
+      "label": "优先级",
+      "component": "select",
+      "operators": ["=", "≠", "in", "not in"],
+      "options": [
+        { "value": "1", "label": "低" },
+        { "value": "2", "label": "中" },
+        { "value": "3", "label": "高" },
+        { "value": "8", "label": "紧急" }
+      ],
+      "contextKey": "priorities"
+    },
+    {
+      "code": 3,
+      "label": "状态",
+      "component": "select",
+      "operators": ["=", "≠", "in", "not in"],
+      "options": [
+        { "value": "1", "label": "待处理" },
+        { "value": "2", "label": "已完成" },
+        { "value": "3", "label": "已取消" }
+      ],
+      "contextKey": "statuses"
+    },
+    {
+      "code": 11,
+      "label": "评分",
+      "component": "input",
+      "operators": ["=", ">", "≥", "<", "≤"],
+      "unit": "分",
+      "contextKey": "scores"
+    },
+    {
+      "code": 12,
+      "label": "发生时间",
+      "component": "datepicker",
+      "operators": [">", "≥", "<", "≤"],
+      "unit": "年月日",
+      "contextKey": "occurredAt"
+    }
+  ]
+}

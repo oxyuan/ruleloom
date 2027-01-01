@@ -1,0 +1,10 @@
+/data/
+/go.work
+/go.work.sum
+/web/node_modules/
+/web/dist/
+/server
+*.db
+*.db-shm
+*.db-wal
+.DS_Store

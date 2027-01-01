@@ -1,0 +1,457 @@
+package httpapi_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/oxyuan/ruleforge/meta"
+	"github.com/oxyuan/ruleforge/rule"
+	"github.com/oxyuan/ruleloom/internal/httpapi"
+	"github.com/oxyuan/ruleloom/internal/rules"
+	"github.com/oxyuan/ruleloom/internal/store"
+)
+
+type rulePayload struct {
+	Name   string       `json:"name"`
+	Tokens []rule.Token `json:"tokens"`
+}
+
+type ruleResponse struct {
+	ID          int64        `json:"id"`
+	Name        string       `json:"name"`
+	Version     int          `json:"version"`
+	Tokens      []rule.Token `json:"tokens"`
+	Description string       `json:"description"`
+	CreatedAt   string       `json:"createdAt"`
+	UpdatedAt   string       `json:"updatedAt"`
+}
+
+type errorResponse struct {
+	Error      string `json:"error"`
+	TokenIndex *int   `json:"tokenIndex"`
+}
+
+func loadRuntime(t *testing.T) *rules.Loaded {
+	t.Helper()
+	loaded, err := rules.LoadFile(filepath.Join("..", "..", "config", "ruleset.json"))
+	if err != nil {
+		t.Fatalf("加载规则配置失败: %v", err)
+	}
+	return loaded
+}
+
+func newTestServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "rules.db"))
+	if err != nil {
+		t.Fatalf("打开数据库失败: %v", err)
+	}
+	loaded := loadRuntime(t)
+	server := httptest.NewServer(httpapi.NewHandler(st, loaded.Runtime, loaded.Scope, ""))
+	t.Cleanup(func() {
+		server.Close()
+		st.Close()
+	})
+	return server
+}
+
+func doJSON(t *testing.T, method, url string, payload any) (int, []byte) {
+	t.Helper()
+	var body io.Reader
+	switch value := payload.(type) {
+	case nil:
+	case string:
+		body = strings.NewReader(value)
+	default:
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatalf("序列化请求失败: %v", err)
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, url, body)
+	if err != nil {
+		t.Fatalf("构造请求失败: %v", err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("请求失败: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("读取响应失败: %v", err)
+	}
+	return resp.StatusCode, raw
+}
+
+func decode[T any](t *testing.T, raw []byte) T {
+	t.Helper()
+	var value T
+	if err := json.Unmarshal(raw, &value); err != nil {
+		t.Fatalf("解析响应失败: %v (%s)", err, raw)
+	}
+	return value
+}
+
+func TestMetaEndpoint(t *testing.T) {
+	server := newTestServer(t)
+
+	status, raw := doJSON(t, http.MethodGet, server.URL+"/api/meta", nil)
+	if status != http.StatusOK {
+		t.Fatalf("读取元数据失败: %d %s", status, raw)
+	}
+	page := decode[meta.Page](t, raw)
+	if len(page.Connectors) != 4 {
+		t.Fatalf("连接符数量不正确: %+v", page.Connectors)
+	}
+	wantConnectors := []string{"1", "2", "3", "4"}
+	for i, want := range wantConnectors {
+		if page.Connectors[i].Value != want {
+			t.Fatalf("连接符顺序不正确: %+v", page.Connectors)
+		}
+	}
+	if len(page.Configs) != 5 {
+		t.Fatalf("条件配置数量不正确: %d", len(page.Configs))
+	}
+	configs := make(map[string]meta.Config, len(page.Configs))
+	for _, config := range page.Configs {
+		configs[config.Value] = config
+	}
+	tag, ok := configs["1"]
+	if !ok || tag.Label != "标签" {
+		t.Fatalf("缺少标签条件配置: %+v", page.Configs)
+	}
+	if len(tag.Chain) != 2 || tag.Chain[0].Kind != rule.KindOperator || tag.Chain[1].Kind != rule.KindValue {
+		t.Fatalf("标签条件链结构不正确: %+v", tag)
+	}
+	if len(tag.Chain[0].Enums) != 4 || tag.Chain[0].Enums[0].Value != "11" || tag.Chain[0].Enums[0].Label != "等于" {
+		t.Fatalf("标签条件符号列表不正确: %+v", tag.Chain[0].Enums)
+	}
+	if tag.Chain[1].Component != rule.ComponentSelect || len(tag.Chain[1].Enums) != 4 {
+		t.Fatalf("标签条件右值配置不正确: %+v", tag.Chain[1])
+	}
+
+	score := configs["11"]
+	if len(score.Chain[0].Enums) != 5 || score.Chain[1].Component != rule.ComponentInput || score.Chain[1].Description != "分" {
+		t.Fatalf("评分条件配置不正确: %+v", score)
+	}
+	if score.Chain[1].Enums == nil || len(score.Chain[1].Enums) != 0 {
+		t.Fatalf("评分条件右值应为空枚举: %#v", score.Chain[1].Enums)
+	}
+	date := configs["12"]
+	if date.Chain[1].Component != rule.ComponentDatePicker || date.Chain[1].Description != "年月日" || len(date.Chain[0].Enums) != 4 {
+		t.Fatalf("发生时间条件配置不正确: %+v", date)
+	}
+
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/missing", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("未知接口应返回 404: %d %s", status, raw)
+	}
+}
+
+func TestPreviewEndpoint(t *testing.T) {
+	server := newTestServer(t)
+
+	complexTokens := []rule.Token{
+		rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("1"),
+		rule.NewOperatorToken(rule.OpAnd),
+		rule.NewOperatorToken(rule.OpLeftParen),
+		rule.NewConditionToken(2), rule.NewOperatorToken(rule.OpIn), rule.NewValueToken("2,3"),
+		rule.NewOperatorToken(rule.OpOr),
+		rule.NewConditionToken(3), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("2"),
+		rule.NewOperatorToken(rule.OpRightParen),
+	}
+	status, raw := doJSON(t, http.MethodPost, server.URL+"/api/preview", map[string]any{
+		"tokens": complexTokens,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("预览合法规则失败: %d %s", status, raw)
+	}
+	preview := decode[struct {
+		Description string `json:"description"`
+	}](t, raw)
+	for _, want := range []string{"标签", "优先级", "状态", "&&", "||"} {
+		if !strings.Contains(preview.Description, want) {
+			t.Fatalf("预览描述缺少 %q: %s", want, preview.Description)
+		}
+	}
+
+	cases := []struct {
+		name            string
+		tokens          []rule.Token
+		wantIndex       int
+		wantMessagePart string
+	}{
+		{
+			name: "操作符不被条件支持",
+			tokens: []rule.Token{
+				rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpGreaterThan), rule.NewValueToken("2"),
+			},
+			wantIndex:       1,
+			wantMessagePart: "大于",
+		},
+		{
+			name: "枚举值非法",
+			tokens: []rule.Token{
+				rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("9"),
+			},
+			wantIndex:       2,
+			wantMessagePart: "标签",
+		},
+		{
+			name: "括号不匹配",
+			tokens: []rule.Token{
+				rule.NewOperatorToken(rule.OpLeftParen),
+				rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("1"),
+			},
+			wantIndex:       -1,
+			wantMessagePart: "括号",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			status, raw := doJSON(t, http.MethodPost, server.URL+"/api/preview", map[string]any{
+				"tokens": tc.tokens,
+			})
+			if status != http.StatusBadRequest {
+				t.Fatalf("非法规则应返回 400: %d %s", status, raw)
+			}
+			body := decode[errorResponse](t, raw)
+			if !strings.Contains(body.Error, tc.wantMessagePart) {
+				t.Fatalf("错误信息缺少 %q: %s", tc.wantMessagePart, body.Error)
+			}
+			if tc.wantIndex >= 0 {
+				if body.TokenIndex == nil || *body.TokenIndex != tc.wantIndex {
+					t.Fatalf("错误位置不正确: %v, 期望 %d", body.TokenIndex, tc.wantIndex)
+				}
+			}
+		})
+	}
+
+}
+
+func TestRuleCRUD(t *testing.T) {
+	server := newTestServer(t)
+
+	tagUrgent := []rule.Token{
+		rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("2"),
+	}
+	status, raw := doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
+		Name:   "加急订单",
+		Tokens: tagUrgent,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("创建规则失败: %d %s", status, raw)
+	}
+	created := decode[ruleResponse](t, raw)
+	if created.ID <= 0 || created.Name != "加急订单" || created.Version != 1 {
+		t.Fatalf("创建结果不正确: %+v", created)
+	}
+	if len(created.Tokens) != 3 || created.CreatedAt == "" || created.UpdatedAt == "" {
+		t.Fatalf("创建结果缺少字段: %+v", created)
+	}
+	if !strings.Contains(created.Description, "标签") || !strings.Contains(created.Description, "加急") {
+		t.Fatalf("规则描述不正确: %s", created.Description)
+	}
+
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/rules", nil)
+	if status != http.StatusOK {
+		t.Fatalf("读取列表失败: %d %s", status, raw)
+	}
+	list := decode[[]ruleResponse](t, raw)
+	if len(list) != 1 || list[0].ID != created.ID {
+		t.Fatalf("规则列表不正确: %+v", list)
+	}
+
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/rules/1", nil)
+	if status != http.StatusOK {
+		t.Fatalf("读取单个规则失败: %d %s", status, raw)
+	}
+	fetched := decode[ruleResponse](t, raw)
+	if fetched.ID != created.ID || fetched.Name != created.Name {
+		t.Fatalf("读取规则结果不一致: %+v", fetched)
+	}
+
+	updatedTokens := []rule.Token{
+		rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("2"),
+		rule.NewOperatorToken(rule.OpAnd),
+		rule.NewConditionToken(3), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("2"),
+	}
+	status, raw = doJSON(t, http.MethodPut, server.URL+"/api/rules/1", rulePayload{
+		Name:   "加急已完成订单",
+		Tokens: updatedTokens,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("更新规则失败: %d %s", status, raw)
+	}
+	updated := decode[ruleResponse](t, raw)
+	if updated.ID != created.ID || updated.Name != "加急已完成订单" || len(updated.Tokens) != 7 {
+		t.Fatalf("更新结果不正确: %+v", updated)
+	}
+	if updated.CreatedAt != created.CreatedAt {
+		t.Fatalf("更新时间不应修改创建时间: %+v", updated)
+	}
+	if !strings.Contains(updated.Description, "状态") || !strings.Contains(updated.Description, "&&") {
+		t.Fatalf("更新后描述不正确: %s", updated.Description)
+	}
+
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
+		Name: "普通订单",
+		Tokens: []rule.Token{
+			rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("1"),
+		},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("创建第二个规则失败: %d %s", status, raw)
+	}
+	second := decode[ruleResponse](t, raw)
+	if second.ID <= created.ID || second.Name != "普通订单" {
+		t.Fatalf("创建第二个规则结果不正确: %+v", second)
+	}
+
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/rules", nil)
+	if status != http.StatusOK {
+		t.Fatalf("读取列表失败: %d %s", status, raw)
+	}
+	list = decode[[]ruleResponse](t, raw)
+	if len(list) != 2 || list[0].ID != second.ID {
+		t.Fatalf("规则列表应按新建顺序倒序: %+v", list)
+	}
+
+	status, raw = doJSON(t, http.MethodDelete, server.URL+"/api/rules/1", nil)
+	if status != http.StatusNoContent || len(raw) != 0 {
+		t.Fatalf("删除规则失败: %d %s", status, raw)
+	}
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/rules/1", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("删除后应返回 404: %d %s", status, raw)
+	}
+	body := decode[errorResponse](t, raw)
+	if body.Error != "规则不存在" {
+		t.Fatalf("删除后错误信息不正确: %+v", body)
+	}
+	status, _ = doJSON(t, http.MethodDelete, server.URL+"/api/rules/1", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("重复删除应返回 404: %d", status)
+	}
+
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/rules", nil)
+	if status != http.StatusOK {
+		t.Fatalf("读取列表失败: %d %s", status, raw)
+	}
+	list = decode[[]ruleResponse](t, raw)
+	if len(list) != 1 || list[0].ID != second.ID {
+		t.Fatalf("删除后列表不正确: %+v", list)
+	}
+}
+
+func TestRuleValidationErrors(t *testing.T) {
+	server := newTestServer(t)
+
+	status, raw := doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
+		Name: "   ",
+		Tokens: []rule.Token{
+			rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("2"),
+		},
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("空名称应返回 400: %d %s", status, raw)
+	}
+	if body := decode[errorResponse](t, raw); !strings.Contains(body.Error, "规则名称不能为空") {
+		t.Fatalf("空名称错误信息不正确: %+v", body)
+	}
+
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
+		Name: "非法操作符",
+		Tokens: []rule.Token{
+			rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpGreaterThan), rule.NewValueToken("2"),
+		},
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("非法操作符应返回 400: %d %s", status, raw)
+	}
+	body := decode[errorResponse](t, raw)
+	if body.TokenIndex == nil || *body.TokenIndex != 1 {
+		t.Fatalf("非法操作符错误位置不正确: %+v", body)
+	}
+
+	validTokens := []rule.Token{
+		rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("2"),
+	}
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
+		Name:   "空规则",
+		Tokens: []rule.Token{},
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("空规则应返回 400: %d %s", status, raw)
+	}
+
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", `{"name":"多余字段","tokens":[],"extra":1}`)
+	if status != http.StatusBadRequest {
+		t.Fatalf("未知字段应返回 400: %d %s", status, raw)
+	}
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", `{"name":`)
+	if status != http.StatusBadRequest {
+		t.Fatalf("非法 JSON 应返回 400: %d %s", status, raw)
+	}
+
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/rules/abc", nil)
+	if status != http.StatusBadRequest {
+		t.Fatalf("非法编号应返回 400: %d %s", status, raw)
+	}
+	status, raw = doJSON(t, http.MethodPut, server.URL+"/api/rules/9999", rulePayload{
+		Name:   "不存在的规则",
+		Tokens: validTokens,
+	})
+	if status != http.StatusNotFound {
+		t.Fatalf("更新不存在规则应返回 404: %d %s", status, raw)
+	}
+}
+
+func TestStaticServing(t *testing.T) {
+	staticDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(staticDir, "assets"), 0o755); err != nil {
+		t.Fatalf("创建静态目录失败: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("<html>ruleloom-shell</html>"), 0o644); err != nil {
+		t.Fatalf("写入首页失败: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(staticDir, "assets", "app.js"), []byte("console.log('ruleloom')"), 0o644); err != nil {
+		t.Fatalf("写入静态资源失败: %v", err)
+	}
+
+	st, err := store.Open(filepath.Join(t.TempDir(), "rules.db"))
+	if err != nil {
+		t.Fatalf("打开数据库失败: %v", err)
+	}
+	loaded := loadRuntime(t)
+	server := httptest.NewServer(httpapi.NewHandler(st, loaded.Runtime, loaded.Scope, staticDir))
+	t.Cleanup(func() {
+		server.Close()
+		st.Close()
+	})
+
+	status, raw := doJSON(t, http.MethodGet, server.URL+"/", nil)
+	if status != http.StatusOK || !strings.Contains(string(raw), "ruleloom-shell") {
+		t.Fatalf("首页响应不正确: %d %s", status, raw)
+	}
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/rules/42", nil)
+	if status != http.StatusOK || !strings.Contains(string(raw), "ruleloom-shell") {
+		t.Fatalf("前端路由回退不正确: %d %s", status, raw)
+	}
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/assets/app.js", nil)
+	if status != http.StatusOK || !strings.Contains(string(raw), "ruleloom") {
+		t.Fatalf("静态资源响应不正确: %d %s", status, raw)
+	}
+}

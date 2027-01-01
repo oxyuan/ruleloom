@@ -1,0 +1,82 @@
+import type { MetaPage, PreviewResult, RulePayload, RuleRecord, Token } from './types'
+
+export class ApiError extends Error {
+  status: number
+  tokenIndex?: number
+
+  constructor(message: string, status: number, tokenIndex?: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.tokenIndex = tokenIndex
+  }
+}
+
+interface ErrorBody {
+  error?: string
+  tokenIndex?: number
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers)
+  if (init?.body !== undefined) {
+    headers.set('Content-Type', 'application/json')
+  }
+  const response = await fetch(path, { ...init, headers })
+  if (response.status === 204) {
+    return undefined as T
+  }
+  const text = await response.text()
+  let data: unknown = null
+  if (text) {
+    try {
+      data = JSON.parse(text)
+    } catch {
+      data = null
+    }
+  }
+  if (!response.ok) {
+    const body = (data ?? {}) as ErrorBody
+    const tokenIndex = typeof body.tokenIndex === 'number' ? body.tokenIndex : undefined
+    throw new ApiError(body.error ?? `请求失败（HTTP ${response.status}）`, response.status, tokenIndex)
+  }
+  return data as T
+}
+
+export function fetchMeta(): Promise<MetaPage> {
+  return request<MetaPage>('/api/meta')
+}
+
+export function previewRule(tokens: Token[], signal?: AbortSignal): Promise<PreviewResult> {
+  return request<PreviewResult>('/api/preview', {
+    method: 'POST',
+    body: JSON.stringify({ tokens }),
+    signal,
+  })
+}
+
+export function fetchRules(): Promise<RuleRecord[]> {
+  return request<RuleRecord[]>('/api/rules')
+}
+
+export function createRule(payload: RulePayload): Promise<RuleRecord> {
+  return request<RuleRecord>('/api/rules', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function updateRule(id: number, payload: RulePayload): Promise<RuleRecord> {
+  return request<RuleRecord>(`/api/rules/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function deleteRule(id: number): Promise<void> {
+  return request<void>(`/api/rules/${id}`, { method: 'DELETE' })
+}
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : '请求失败'
+}
