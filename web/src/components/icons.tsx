@@ -114,6 +114,32 @@ export function FolderPlusIcon({ size = 15 }: IconProps) {
   )
 }
 
+export function SearchIcon({ size = 15 }: IconProps) {
+  return (
+    <svg {...iconProps(size)}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </svg>
+  )
+}
+
+export function CopyIcon({ size = 13 }: IconProps) {
+  return (
+    <svg {...iconProps(size)}>
+      <rect x="9" y="9" width="12" height="12" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </svg>
+  )
+}
+
+export function CheckIcon({ size = 13 }: IconProps) {
+  return (
+    <svg {...iconProps(size)}>
+      <path d="m5 12 4.5 4.5L19 7" />
+    </svg>
+  )
+}
+
 export function CheckCircleIcon({ size = 17 }: IconProps) {
   return (
     <svg {...iconProps(size)}>

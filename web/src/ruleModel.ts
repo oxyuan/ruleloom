@@ -227,7 +227,7 @@ export function locateTokenError(items: RuleItem[], tokenIndex?: number): ErrorL
   return found
 }
 
-export type ExpressionKind = TokenKind | 'connector'
+export type ExpressionKind = TokenKind | 'connector' | 'paren'
 export type ExpressionState = 'filled' | 'missing' | 'error'
 
 export interface ExpressionToken {
@@ -262,8 +262,6 @@ function valuePlaceholder(item: MetaItem | undefined): string {
 function connectorFallback(value: string): string {
   if (value === '1') return '且'
   if (value === '2') return '或'
-  if (value === '3') return '（'
-  if (value === '4') return '）'
   return value
 }
 
@@ -291,15 +289,25 @@ export function buildExpression(
     offset += 1
   }
 
+  function pushParen(text: string) {
+    expression.push({
+      key: `token-${offset}`,
+      kind: 'paren',
+      text,
+      state: stateAt(offset, false),
+    })
+    offset += 1
+  }
+
   function walk(list: RuleItem[]) {
     list.forEach((item, index) => {
       if (index > 0) {
         pushConnector(item.connector)
       }
       if (item.kind === 'group') {
-        pushConnector('3')
+        pushParen('(')
         walk(item.items)
-        pushConnector('4')
+        pushParen(')')
         return
       }
       const config = findConfig(meta, item.condition)
@@ -330,35 +338,6 @@ export function buildExpression(
 
   walk(items)
   return expression
-}
-
-export interface TokenLabel {
-  kind: TokenKind
-  text: string
-}
-
-export function annotateTokens(meta: MetaPage | null, tokens: Token[]): TokenLabel[] {
-  const labels: TokenLabel[] = []
-  let conditionConfig: MetaConfig | undefined
-  for (const token of tokens) {
-    if (token.kind === 'condition') {
-      conditionConfig = findConfig(meta, token.value)
-      labels.push({ kind: 'condition', text: conditionConfig?.label ?? `条件 ${token.value}` })
-      continue
-    }
-    if (token.kind === 'operator') {
-      const connector = meta?.connectors.find((item) => item.value === token.value)
-      if (connector) {
-        labels.push({ kind: 'operator', text: connector.label })
-      } else {
-        const option = operatorOptions(conditionConfig).find((item) => item.value === token.value)
-        labels.push({ kind: 'operator', text: option?.label ?? `操作符 ${token.value}` })
-      }
-      continue
-    }
-    labels.push({ kind: 'value', text: formatValue(valueItem(conditionConfig), token.value) })
-  }
-  return labels
 }
 
 export function formatTokenError(message: string, tokenIndex?: number): string {

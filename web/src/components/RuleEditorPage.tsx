@@ -19,8 +19,9 @@ import {
   type RuleItem,
 } from '../ruleModel'
 import type { MetaPage, RulePayload, RuleRecord } from '../types'
+import { ConfirmDialog } from './ConfirmDialog'
 import { GroupEditor } from './GroupEditor'
-import { AlertCircleIcon, ArrowLeftIcon } from './icons'
+import { AlertCircleIcon, ArrowLeftIcon, CheckIcon, CopyIcon } from './icons'
 
 interface Props {
   meta: MetaPage
@@ -49,6 +50,8 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack }: Props) {
   const [preview, setPreview] = useState('')
   const [previewError, setPreviewError] = useState<PreviewError | null>(null)
   const [previewing, setPreviewing] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [pendingLeave, setPendingLeave] = useState(false)
   const initialSnapshot = useRef('')
 
   useEffect(() => {
@@ -127,13 +130,26 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack }: Props) {
   const dirty = initialSnapshot.current !== '' && snapshotOf(name, items) !== initialSnapshot.current
 
   function leave() {
-    if (dirty && !window.confirm('当前规则尚未保存，确定返回规则列表？')) return
+    if (dirty) {
+      setPendingLeave(true)
+      return
+    }
     onBack()
   }
 
   function handleNameChange(value: string) {
     setName(value)
     if (nameError) setNameError('')
+  }
+
+  function copyText() {
+    navigator.clipboard.writeText(preview).then(
+      () => {
+        setCopied(true)
+        window.setTimeout(() => setCopied(false), 1500)
+      },
+      () => undefined,
+    )
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -168,8 +184,8 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack }: Props) {
 
   const topbar = (
     <div className="editor-topbar">
-      <button type="button" className="back-button" onClick={leave}>
-        <ArrowLeftIcon size={16} />
+      <button type="button" className="back-link" onClick={leave}>
+        <ArrowLeftIcon size={15} />
         规则列表
       </button>
       <div className="editor-heading">
@@ -269,10 +285,16 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack }: Props) {
                 {formatTokenError(previewError.message, previewError.tokenIndex)}
               </span>
             ) : preview ? (
-              <>
-                <span className="preview-label">规则文本</span>
+              <div className="rule-text-block">
+                <div className="preview-text-head">
+                  <span className="preview-label">规则文本</span>
+                  <button type="button" className="copy-button" onClick={copyText}>
+                    {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+                    {copied ? '已复制' : '复制'}
+                  </button>
+                </div>
                 <span className="rule-text">{preview}</span>
-              </>
+              </div>
             ) : previewing || complete ? (
               <span>正在校验规则…</span>
             ) : (
@@ -297,6 +319,17 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack }: Props) {
           </div>
         </aside>
       </form>
+      {pendingLeave && (
+        <ConfirmDialog
+          title="放弃未保存的修改？"
+          description="当前规则尚未保存，离开编辑页后修改将丢失。"
+          confirmLabel="离开编辑页"
+          cancelLabel="继续编辑"
+          danger
+          onConfirm={onBack}
+          onCancel={() => setPendingLeave(false)}
+        />
+      )}
     </div>
   )
 }

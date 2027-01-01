@@ -16,6 +16,7 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   BracketsIcon,
+  CheckIcon,
   FolderPlusIcon,
   PlusIcon,
   TrashIcon,
@@ -300,28 +301,30 @@ function ValueControl({ item, operator, value, index, onChange }: ValueControlPr
     if (isSetComparison(operator)) {
       const selected = value ? value.split(',') : []
       return (
-        <div className="enum-checks" role="group" aria-label={`右值 ${index + 1}`}>
+        <div className="value-options" role="group" aria-label={`右值 ${index + 1}`}>
           {item.enums.map((option) => {
-            const checked = selected.includes(option.value)
+            const active = selected.includes(option.value)
             return (
-              <label key={option.value} className={`enum-chip${checked ? ' active' : ''}`}>
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={(event) => {
-                    const next = event.target.checked
-                      ? [...selected, option.value]
-                      : selected.filter((entry) => entry !== option.value)
-                    onChange(
-                      item.enums
-                        .filter((entry) => next.includes(entry.value))
-                        .map((entry) => entry.value)
-                        .join(','),
-                    )
-                  }}
-                />
+              <button
+                key={option.value}
+                type="button"
+                className={`value-option${active ? ' active' : ''}`}
+                aria-pressed={active}
+                onClick={() => {
+                  const next = active
+                    ? selected.filter((entry) => entry !== option.value)
+                    : [...selected, option.value]
+                  onChange(
+                    item.enums
+                      .filter((entry) => next.includes(entry.value))
+                      .map((entry) => entry.value)
+                      .join(','),
+                  )
+                }}
+              >
+                {active && <CheckIcon size={12} />}
                 {option.label}
-              </label>
+              </button>
             )
           })}
         </div>

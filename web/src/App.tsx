@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { deleteRule, errorMessage, fetchMeta, fetchRules } from './api'
+import { ConfirmDialog } from './components/ConfirmDialog'
 import { RuleEditorPage } from './components/RuleEditorPage'
 import { RuleListPage } from './components/RuleListPage'
 import { AlertCircleIcon, BrandIcon, CheckCircleIcon } from './components/icons'
@@ -31,6 +32,8 @@ export function App() {
   const [rulesError, setRulesError] = useState('')
   const [rulesLoading, setRulesLoading] = useState(true)
   const [notice, setNotice] = useState('')
+  const [pendingDelete, setPendingDelete] = useState<RuleRecord | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   useEffect(() => {
     const onPopState = () => setPath(window.location.pathname)
@@ -90,16 +93,22 @@ export function App() {
     navigate('/', true)
   }
 
-  async function handleDelete(rule: RuleRecord) {
-    if (!window.confirm(`确定删除规则「${rule.name}」？`)) return
+  async function confirmDelete() {
+    if (!pendingDelete) return
+    const rule = pendingDelete
+    setDeleting(true)
     setRulesError('')
     setNotice('')
     try {
       await deleteRule(rule.id)
       setRules((current) => current.filter((item) => item.id !== rule.id))
+      setPendingDelete(null)
       setNotice(`规则「${rule.name}」已删除`)
     } catch (error: unknown) {
       setRulesError(errorMessage(error))
+      setPendingDelete(null)
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -142,13 +151,12 @@ export function App() {
       <main>
         {route.name === 'list' && (
           <RuleListPage
-            meta={meta}
             rules={rules}
             loading={rulesLoading}
             error={rulesError}
             onCreate={() => navigate('/new')}
             onEdit={(rule) => navigate(`/rules/${rule.id}/edit`)}
-            onDelete={handleDelete}
+            onDelete={setPendingDelete}
           />
         )}
         {route.name === 'create' &&
@@ -189,6 +197,19 @@ export function App() {
           </div>
         )}
       </main>
+      {pendingDelete && (
+        <ConfirmDialog
+          title="删除规则"
+          description={`确定删除规则「${pendingDelete.name}」？删除后无法恢复。`}
+          confirmLabel="删除"
+          danger
+          busy={deleting}
+          onConfirm={confirmDelete}
+          onCancel={() => {
+            if (!deleting) setPendingDelete(null)
+          }}
+        />
+      )}
     </div>
   )
 }

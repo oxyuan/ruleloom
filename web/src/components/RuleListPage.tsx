@@ -1,9 +1,8 @@
-import type { MetaPage, RuleRecord } from '../types'
-import { annotateTokens } from '../ruleModel'
-import { AlertCircleIcon, LayersIcon, PencilIcon, PlusIcon, TrashIcon } from './icons'
+import { useState } from 'react'
+import type { RuleRecord } from '../types'
+import { AlertCircleIcon, LayersIcon, PencilIcon, PlusIcon, SearchIcon, TrashIcon } from './icons'
 
 interface Props {
-  meta: MetaPage | null
   rules: RuleRecord[]
   loading: boolean
   error: string
@@ -12,18 +11,41 @@ interface Props {
   onDelete: (rule: RuleRecord) => void
 }
 
-export function RuleListPage({ meta, rules, loading, error, onCreate, onEdit, onDelete }: Props) {
+export function RuleListPage({ rules, loading, error, onCreate, onEdit, onDelete }: Props) {
+  const [query, setQuery] = useState('')
+  const keyword = query.trim().toLowerCase()
+  const filtered = keyword
+    ? rules.filter(
+        (rule) =>
+          rule.name.toLowerCase().includes(keyword) || rule.description.toLowerCase().includes(keyword),
+      )
+    : rules
+
   return (
     <div className="page">
       <div className="page-head">
         <div>
-          <h2 className="page-title">规则列表</h2>
-          <p className="page-desc">共 {rules.length} 条规则，保存在本地 SQLite</p>
+          <h2 className="page-title">规则库</h2>
+          <p className="page-desc">管理保存在本地 SQLite 的规则，共 {rules.length} 条</p>
         </div>
-        <button type="button" className="primary-button" onClick={onCreate}>
-          <PlusIcon size={16} />
-          新建规则
-        </button>
+        <div className="page-actions">
+          {!loading && rules.length > 0 && (
+            <label className="search-box">
+              <SearchIcon size={15} />
+              <input
+                aria-label="搜索规则"
+                type="search"
+                value={query}
+                placeholder="搜索名称或内容"
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </label>
+          )}
+          <button type="button" className="primary-button" onClick={onCreate}>
+            <PlusIcon size={16} />
+            新建规则
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -38,37 +60,53 @@ export function RuleListPage({ meta, rules, loading, error, onCreate, onEdit, on
           <p className="empty-hint">正在读取规则…</p>
         </div>
       ) : rules.length === 0 ? (
-        <div className="empty-state list-empty">
+        <div className="card empty-state">
           <span className="empty-state-icon">
             <LayersIcon size={22} />
           </span>
-          <p>还没有规则</p>
-          <span>新建第一条规则，组合条件、符号与右值并保存到本地规则库</span>
+          <h3>还没有规则</h3>
+          <p>新建第一条规则，组合条件、符号与右值并保存到本地规则库。</p>
+          <div className="empty-sample" aria-hidden="true">
+            <span className="sample-token">标签</span>
+            <span className="sample-connector">包含</span>
+            <span className="sample-token">加急</span>
+            <span className="sample-connector">且</span>
+            <span className="sample-token">状态</span>
+            <span className="sample-connector">等于</span>
+            <span className="sample-token">已完成</span>
+          </div>
           <button type="button" className="primary-button" onClick={onCreate}>
             <PlusIcon size={16} />
             新建规则
           </button>
         </div>
+      ) : filtered.length === 0 ? (
+        <div className="card search-empty">
+          <p>没有匹配「{query.trim()}」的规则</p>
+          <button type="button" className="secondary-button" onClick={() => setQuery('')}>
+            清除搜索
+          </button>
+        </div>
       ) : (
         <ul className="rule-grid">
-          {rules.map((rule) => {
-            const labels = annotateTokens(meta, rule.tokens)
+          {filtered.map((rule) => {
+            const conditionCount = rule.tokens.filter((token) => token.kind === 'condition').length
             return (
               <li key={rule.id} className="rule-card">
                 <div className="rule-card-head">
-                  <h3>{rule.name}</h3>
+                  <div className="rule-title">
+                    <span className="rule-mark" aria-hidden="true">
+                      <LayersIcon size={15} />
+                    </span>
+                    <h3>{rule.name}</h3>
+                  </div>
                   <span className="rule-id">#{rule.id}</span>
                 </div>
                 <p className="rule-description">{rule.description}</p>
-                <div className="token-chips" aria-label="规则结构">
-                  {labels.map((label, index) => (
-                    <span key={`${label.kind}-${index}`} className={`token-chip kind-${label.kind}`}>
-                      {label.text}
-                    </span>
-                  ))}
-                </div>
                 <div className="rule-card-foot">
-                  <span className="rule-time">更新于 {formatTime(rule.updatedAt)}</span>
+                  <span className="rule-meta">
+                    {conditionCount} 个条件 · 更新于 {formatTime(rule.updatedAt)}
+                  </span>
                   <div className="rule-actions">
                     <button type="button" className="action-button" onClick={() => onEdit(rule)}>
                       <PencilIcon size={13} />
