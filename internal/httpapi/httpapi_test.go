@@ -19,14 +19,16 @@ import (
 )
 
 type rulePayload struct {
-	Name   string       `json:"name"`
-	Tokens []rule.Token `json:"tokens"`
+	Name     string       `json:"name"`
+	Tokens   []rule.Token `json:"tokens"`
+	Revision *int         `json:"revision,omitempty"`
 }
 
 type ruleResponse struct {
 	ID          int64        `json:"id"`
 	Name        string       `json:"name"`
 	Version     int          `json:"version"`
+	Revision    int          `json:"revision"`
 	Tokens      []rule.Token `json:"tokens"`
 	Description string       `json:"description"`
 	CreatedAt   string       `json:"createdAt"`
@@ -255,7 +257,7 @@ func TestRuleCRUD(t *testing.T) {
 		t.Fatalf("创建规则失败: %d %s", status, raw)
 	}
 	created := decode[ruleResponse](t, raw)
-	if created.ID <= 0 || created.Name != "加急订单" || created.Version != 1 {
+	if created.ID <= 0 || created.Name != "加急订单" || created.Version != 1 || created.Revision != 1 {
 		t.Fatalf("创建结果不正确: %+v", created)
 	}
 	if len(created.Tokens) != 3 || created.CreatedAt == "" || created.UpdatedAt == "" {
@@ -288,16 +290,26 @@ func TestRuleCRUD(t *testing.T) {
 		rule.NewOperatorToken(rule.OpAnd),
 		rule.NewConditionToken(3), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("2"),
 	}
+	revision := created.Revision
 	status, raw = doJSON(t, http.MethodPut, server.URL+"/api/rules/1", rulePayload{
-		Name:   "加急已完成订单",
-		Tokens: updatedTokens,
+		Name:     "加急已完成订单",
+		Tokens:   updatedTokens,
+		Revision: &revision,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("更新规则失败: %d %s", status, raw)
 	}
 	updated := decode[ruleResponse](t, raw)
-	if updated.ID != created.ID || updated.Name != "加急已完成订单" || len(updated.Tokens) != 7 {
+	if updated.ID != created.ID || updated.Name != "加急已完成订单" || len(updated.Tokens) != 7 || updated.Revision != revision+1 {
 		t.Fatalf("更新结果不正确: %+v", updated)
+	}
+	status, raw = doJSON(t, http.MethodPut, server.URL+"/api/rules/1", rulePayload{
+		Name:     "过期更新",
+		Tokens:   updatedTokens,
+		Revision: &revision,
+	})
+	if status != http.StatusConflict {
+		t.Fatalf("过期修订号应返回 409: %d %s", status, raw)
 	}
 	if updated.CreatedAt != created.CreatedAt {
 		t.Fatalf("更新时间不应修改创建时间: %+v", updated)

@@ -39,6 +39,7 @@ export interface RuleRecord {
   id: number
   name: string
   version: number
+  revision: number
   tokens: Token[]
   description: string
   createdAt: string
@@ -48,6 +49,7 @@ export interface RuleRecord {
 export interface RulePayload {
   name: string
   tokens: Token[]
+  revision?: number
 }
 
 export interface PreviewResult {

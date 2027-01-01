@@ -106,6 +106,7 @@ cd web && pnpm build
 ```json
 {
   "name": "加急订单处理",
+  "revision": 1,
   "tokens": [
     { "kind": "condition", "value": "1" },
     { "kind": "operator", "value": "13" },
@@ -120,7 +121,7 @@ cd web && pnpm build
 }
 ```
 
-规则响应体字段：`id`、`name`、`version`、`tokens`、`description`、`createdAt`、`updatedAt`。其中 `description` 由 `ruleforge` 的 `render.Describe` 生成。规则写入与预览接口不接收 `scope`，后端在校验与持久化时使用配置文件中的 `scope`。
+规则响应体字段：`id`、`name`、`version`、`revision`、`tokens`、`description`、`createdAt`、`updatedAt`。其中 `version` 为规则文档 schema 版本，`revision` 为规则修订号，每次更新递增。`PUT` 请求携带 `revision` 时执行乐观并发校验，修订号过期返回 `409`；省略时按无条件更新处理。`description` 由 `ruleforge` 的 `render.Describe` 生成。规则写入与预览接口不接收 `scope`，后端在校验与持久化时使用配置文件中的 `scope`。
 
 校验失败返回 `400`：
 
@@ -178,6 +179,7 @@ CREATE TABLE IF NOT EXISTS rules (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     document TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );

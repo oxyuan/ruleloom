@@ -2,6 +2,8 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"reflect"
@@ -10,6 +12,49 @@ import (
 	"github.com/oxyuan/ruleforge/rule"
 	"github.com/oxyuan/ruleloom/internal/store"
 )
+
+func TestOpenMigratesLegacyRulesTable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("打开旧数据库失败: %v", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE rules (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL,
+		document TEXT NOT NULL,
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL
+	)`); err != nil {
+		t.Fatalf("创建旧表失败: %v", err)
+	}
+	doc := rule.NewDocument("order", []rule.Token{
+		rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("2"),
+	})
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("序列化旧规则失败: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO rules (name, document, created_at, updated_at) VALUES ('旧规则', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`, string(raw)); err != nil {
+		t.Fatalf("写入旧规则失败: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("关闭旧数据库失败: %v", err)
+	}
+
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("打开并迁移旧数据库失败: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	migrated, err := st.Get(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("读取迁移后的规则失败: %v", err)
+	}
+	if migrated.Name != "旧规则" || migrated.Revision != 1 {
+		t.Fatalf("迁移结果不正确: %+v", migrated)
+	}
+}
 
 func TestRulesPersistAcrossReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "rules.db")
@@ -53,12 +98,19 @@ func TestRulesPersistAcrossReopen(t *testing.T) {
 	newTokens := []rule.Token{
 		rule.NewConditionToken(2), rule.NewOperatorToken(rule.OpIn), rule.NewValueToken("3"),
 	}
-	updated, err := reopened.Update(ctx, created.ID, "持久化规则（更新）", rule.NewDocument("order", newTokens))
+	initialRevision := created.Revision
+	updated, err := reopened.Update(ctx, created.ID, "持久化规则（更新）", rule.NewDocument("order", newTokens), &initialRevision)
 	if err != nil {
 		t.Fatalf("更新规则失败: %v", err)
 	}
 	if updated.Name != "持久化规则（更新）" || !reflect.DeepEqual(updated.Document.Tokens, newTokens) {
 		t.Fatalf("更新结果不正确: %+v", updated)
+	}
+	if updated.Revision != initialRevision+1 {
+		t.Fatalf("更新后修订号应递增: %+v", updated)
+	}
+	if _, err := reopened.Update(ctx, created.ID, "过期更新", doc, &initialRevision); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("过期修订号更新应返回 ErrConflict: %v", err)
 	}
 
 	list, err := reopened.List(ctx)
@@ -78,7 +130,7 @@ func TestRulesPersistAcrossReopen(t *testing.T) {
 	if err := reopened.Delete(ctx, created.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("重复删除应返回 ErrNotFound: %v", err)
 	}
-	if _, err := reopened.Update(ctx, created.ID, "不存在", doc); !errors.Is(err, store.ErrNotFound) {
+	if _, err := reopened.Update(ctx, created.ID, "不存在", doc, nil); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("更新不存在规则应返回 ErrNotFound: %v", err)
 	}
 }

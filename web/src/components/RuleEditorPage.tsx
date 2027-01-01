@@ -47,6 +47,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
   const [name, setName] = useState('')
   const [nameError, setNameError] = useState('')
   const [items, setItems] = useState<RuleItem[]>(() => [emptyComparison()])
+  const [revision, setRevision] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState('')
   const [preview, setPreview] = useState('')
@@ -75,6 +76,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
         }
         setName(rule.name)
         setItems(parsed)
+        setRevision(rule.revision)
         initialSnapshot.current = snapshotOf(rule.name, parsed)
         setLoading(false)
       })
@@ -162,7 +164,11 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
     }
     setSaving(true)
     try {
-      const payload: RulePayload = { name: trimmedName, tokens: toTokens(items) }
+      const payload: RulePayload = {
+        name: trimmedName,
+        tokens: toTokens(items),
+        ...(ruleId === null ? {} : { revision: revision ?? undefined }),
+      }
       const saved = ruleId === null ? await createRule(payload) : await updateRule(ruleId, payload)
       onSaved(saved, ruleId === null)
     } catch (error: unknown) {

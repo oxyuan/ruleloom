@@ -15,12 +15,16 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-var ErrNotFound = errors.New("规则不存在")
+var (
+	ErrNotFound = errors.New("规则不存在")
+	ErrConflict = errors.New("规则已被其他人修改")
+)
 
 type Rule struct {
 	ID        int64
 	Name      string
 	Document  rule.Document
+	Revision  int
 	CreatedAt string
 	UpdatedAt string
 }
@@ -43,17 +47,70 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("打开数据库失败: %w", err)
 	}
 	db.SetMaxOpenConns(1)
+	for _, pragma := range []string{
+		`PRAGMA journal_mode=WAL`,
+		`PRAGMA busy_timeout=5000`,
+	} {
+		if _, err := db.Exec(pragma); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("初始化数据库参数失败: %w", err)
+		}
+	}
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS rules (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		name TEXT NOT NULL,
 		document TEXT NOT NULL,
+		revision INTEGER NOT NULL DEFAULT 1,
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("初始化数据表失败: %w", err)
 	}
+	if err := ensureRevisionColumn(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return &Store{db: db}, nil
+}
+
+func ensureRevisionColumn(db *sql.DB) error {
+	rows, err := db.Query(`PRAGMA table_info(rules)`)
+	if err != nil {
+		return fmt.Errorf("读取规则表结构失败: %w", err)
+	}
+	hasRevision := false
+	for rows.Next() {
+		var (
+			cid        int
+			name       string
+			dataType   string
+			notNull    int
+			defaultV   any
+			primaryKey int
+		)
+		if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultV, &primaryKey); err != nil {
+			rows.Close()
+			return fmt.Errorf("解析规则表结构失败: %w", err)
+		}
+		if name == "revision" {
+			hasRevision = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("遍历规则表结构失败: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("关闭规则表结构游标失败: %w", err)
+	}
+	if hasRevision {
+		return nil
+	}
+	if _, err := db.Exec(`ALTER TABLE rules ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`); err != nil {
+		return fmt.Errorf("升级规则表结构失败: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) Close() error {
@@ -71,7 +128,7 @@ func (s *Store) Create(ctx context.Context, name string, doc rule.Document) (Rul
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	result, err := s.db.ExecContext(
 		ctx,
-		`INSERT INTO rules (name, document, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+		`INSERT INTO rules (name, document, revision, created_at, updated_at) VALUES (?, ?, 1, ?, ?)`,
 		name, string(raw), now, now,
 	)
 	if err != nil {
@@ -81,20 +138,22 @@ func (s *Store) Create(ctx context.Context, name string, doc rule.Document) (Rul
 	if err != nil {
 		return Rule{}, fmt.Errorf("读取规则编号失败: %w", err)
 	}
-	return Rule{ID: id, Name: name, Document: doc, CreatedAt: now, UpdatedAt: now}, nil
+	return Rule{ID: id, Name: name, Document: doc, Revision: 1, CreatedAt: now, UpdatedAt: now}, nil
 }
 
-func (s *Store) Update(ctx context.Context, id int64, name string, doc rule.Document) (Rule, error) {
+func (s *Store) Update(ctx context.Context, id int64, name string, doc rule.Document, expectedRevision *int) (Rule, error) {
 	raw, err := json.Marshal(doc)
 	if err != nil {
 		return Rule{}, fmt.Errorf("序列化规则文档失败: %w", err)
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	result, err := s.db.ExecContext(
-		ctx,
-		`UPDATE rules SET name = ?, document = ?, updated_at = ? WHERE id = ?`,
-		name, string(raw), now, id,
-	)
+	query := `UPDATE rules SET name = ?, document = ?, updated_at = ?, revision = revision + 1 WHERE id = ?`
+	args := []any{name, string(raw), now, id}
+	if expectedRevision != nil {
+		query = `UPDATE rules SET name = ?, document = ?, updated_at = ?, revision = revision + 1 WHERE id = ? AND revision = ?`
+		args = append(args, *expectedRevision)
+	}
+	result, err := s.db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return Rule{}, fmt.Errorf("更新规则失败: %w", err)
 	}
@@ -103,6 +162,12 @@ func (s *Store) Update(ctx context.Context, id int64, name string, doc rule.Docu
 		return Rule{}, fmt.Errorf("读取更新结果失败: %w", err)
 	}
 	if affected == 0 {
+		if expectedRevision != nil {
+			if _, err := s.Get(ctx, id); err != nil {
+				return Rule{}, err
+			}
+			return Rule{}, ErrConflict
+		}
 		return Rule{}, ErrNotFound
 	}
 	return s.Get(ctx, id)
@@ -126,7 +191,7 @@ func (s *Store) Delete(ctx context.Context, id int64) error {
 func (s *Store) Get(ctx context.Context, id int64) (Rule, error) {
 	row := s.db.QueryRowContext(
 		ctx,
-		`SELECT id, name, document, created_at, updated_at FROM rules WHERE id = ?`,
+		`SELECT id, name, document, revision, created_at, updated_at FROM rules WHERE id = ?`,
 		id,
 	)
 	record, err := scanRule(row)
@@ -139,7 +204,7 @@ func (s *Store) Get(ctx context.Context, id int64) (Rule, error) {
 func (s *Store) List(ctx context.Context) ([]Rule, error) {
 	rows, err := s.db.QueryContext(
 		ctx,
-		`SELECT id, name, document, created_at, updated_at FROM rules ORDER BY id DESC`,
+		`SELECT id, name, document, revision, created_at, updated_at FROM rules ORDER BY id DESC`,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("读取规则列表失败: %w", err)
@@ -168,7 +233,7 @@ func scanRule(scanner rowScanner) (Rule, error) {
 		record Rule
 		raw    string
 	)
-	if err := scanner.Scan(&record.ID, &record.Name, &raw, &record.CreatedAt, &record.UpdatedAt); err != nil {
+	if err := scanner.Scan(&record.ID, &record.Name, &raw, &record.Revision, &record.CreatedAt, &record.UpdatedAt); err != nil {
 		return Rule{}, err
 	}
 	if err := json.Unmarshal([]byte(raw), &record.Document); err != nil {

@@ -29,14 +29,16 @@ type Server struct {
 }
 
 type ruleRequest struct {
-	Name   string       `json:"name"`
-	Tokens []rule.Token `json:"tokens"`
+	Name     string       `json:"name"`
+	Tokens   []rule.Token `json:"tokens"`
+	Revision *int         `json:"revision,omitempty"`
 }
 
 type ruleResponse struct {
 	ID          int64        `json:"id"`
 	Name        string       `json:"name"`
 	Version     int          `json:"version"`
+	Revision    int          `json:"revision"`
 	Tokens      []rule.Token `json:"tokens"`
 	Description string       `json:"description"`
 	CreatedAt   string       `json:"createdAt"`
@@ -109,7 +111,7 @@ func (s *Server) handleListRules(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateRule(w http.ResponseWriter, r *http.Request) {
-	name, doc, ok := s.decodeRuleRequest(w, r)
+	name, doc, _, ok := s.decodeRuleRequest(w, r)
 	if !ok {
 		return
 	}
@@ -143,13 +145,17 @@ func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	name, doc, ok := s.decodeRuleRequest(w, r)
+	name, doc, revision, ok := s.decodeRuleRequest(w, r)
 	if !ok {
 		return
 	}
-	updated, err := s.store.Update(r.Context(), id, name, doc)
+	updated, err := s.store.Update(r.Context(), id, name, doc, revision)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, store.ErrNotFound.Error())
+		return
+	}
+	if errors.Is(err, store.ErrConflict) {
+		writeError(w, http.StatusConflict, "规则已被其他编辑者修改，请刷新后重试")
 		return
 	}
 	if err != nil {
@@ -203,22 +209,26 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, index)
 }
 
-func (s *Server) decodeRuleRequest(w http.ResponseWriter, r *http.Request) (string, rule.Document, bool) {
+func (s *Server) decodeRuleRequest(w http.ResponseWriter, r *http.Request) (string, rule.Document, *int, bool) {
 	var req ruleRequest
 	if !decodeJSON(w, r, &req) {
-		return "", rule.Document{}, false
+		return "", rule.Document{}, nil, false
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		writeError(w, http.StatusBadRequest, "规则名称不能为空")
-		return "", rule.Document{}, false
+		return "", rule.Document{}, nil, false
+	}
+	if req.Revision != nil && *req.Revision <= 0 {
+		writeError(w, http.StatusBadRequest, "规则修订号必须为正整数")
+		return "", rule.Document{}, nil, false
 	}
 	doc, err := s.buildDocument(req.Tokens)
 	if err != nil {
 		writeRuleError(w, err)
-		return "", rule.Document{}, false
+		return "", rule.Document{}, nil, false
 	}
-	return name, doc, true
+	return name, doc, req.Revision, true
 }
 
 func (s *Server) buildDocument(tokens []rule.Token) (rule.Document, error) {
@@ -238,6 +248,7 @@ func (s *Server) toResponse(record store.Rule) ruleResponse {
 		ID:          record.ID,
 		Name:        record.Name,
 		Version:     record.Document.Version,
+		Revision:    record.Revision,
 		Tokens:      tokens,
 		Description: render.Describe(s.runtime.Engine(), tokens),
 		CreatedAt:   record.CreatedAt,
