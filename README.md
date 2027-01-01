@@ -1,6 +1,6 @@
 # RuleLoom
 
-基于本地规则引擎 [ruleforge](https://github.com/oxyuan/ruleforge) 的规则编排应用。后端提供规则元数据、校验预览与规则增删改查接口，使用 SQLite 持久化；前端通过元数据渲染规则构建器，支持组合条件、符号、右值、逻辑连接符、分组与括号。
+基于本地规则引擎 [ruleforge](https://github.com/oxyuan/ruleforge) 的规则编排应用。后端提供规则元数据、校验预览、规则增删改查与数据匹配接口，使用 SQLite 持久化；前端通过元数据渲染规则构建器，支持组合条件、符号、右值、逻辑连接符、分组与括号，并展示匹配结果与逐层求值过程。
 
 ## 界面展示
 
@@ -74,6 +74,9 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 
 - 规则列表页 `/`：展示规则的可读表达式、条件数量与更新时间，支持按名称或内容搜索、新建、编辑与删除，搜索条件跨编辑页保留，加载失败可重试。
 - 规则编辑页 `/new`、`/rules/{id}/edit`：按分组结构编辑条件，分组自动转换为括号 Token；实时预览展示表达式与引擎描述，整数值在本地即时校验，服务端校验失败时高亮出错位置。
+- 匹配记录页 `/matches`：按编号倒序展示已执行的匹配记录，包含命中状态、规则名称、匹配数据摘要与执行时间，支持按规则名称、描述、数据与过程文本搜索。
+- 新建匹配页 `/matches/new`：选择已保存规则，按配置的数据字段填写标签多选、整数与日期，提交后执行匹配并跳转到详情。
+- 匹配详情页 `/matches/{id}`：展示匹配结果、规则描述、输入数据与结构化求值过程，记录命中或未命中及引擎错误。
 - 未保存修改在页面导航、浏览器前进后退、刷新与关闭时都会提示。
 - 编辑已有规则时携带修订号更新，其他编辑者已修改同一规则时返回 `409` 并提示刷新。
 
@@ -81,13 +84,16 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/api/meta` | 返回连接符与条件配置链 |
+| `GET` | `/api/meta` | 返回连接符、条件配置链与匹配数据字段 `dataFields` |
 | `POST` | `/api/preview` | 校验规则并返回中文描述 |
 | `GET` | `/api/rules` | 按创建编号倒序返回规则列表 |
 | `POST` | `/api/rules` | 校验并保存规则，返回 `201` |
 | `GET` | `/api/rules/{id}` | 读取单条规则 |
 | `PUT` | `/api/rules/{id}` | 校验并更新规则 |
 | `DELETE` | `/api/rules/{id}` | 删除规则，返回 `204` |
+| `GET` | `/api/matches` | 按编号倒序返回匹配记录列表 |
+| `POST` | `/api/matches` | 对指定规则执行数据匹配并保存日志，返回 `201` |
+| `GET` | `/api/matches/{id}` | 读取单条匹配记录 |
 
 规则写入请求体：
 
@@ -122,7 +128,24 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 
 `tokenIndex` 仅在错误定位到具体 Token 时出现，从 0 开始；前端据此高亮对应规则项。
 
-`GET /api/meta` 返回 `ruleforge` 的 `meta.Page`：`connectors` 提供连接符与括号选项，`configList` 为条件列表，每项包含 `value`、`label` 与 `chain`；`chain[0]` 为操作符选项，`chain[1]` 为右值控件类型、枚举选项与单位描述。
+`GET /api/meta` 返回 `ruleforge` 的 `meta.Page`：`connectors` 提供连接符与括号选项，`configList` 为条件列表，每项包含 `value`、`label` 与 `chain`；`chain[0]` 为操作符选项，`chain[1]` 为右值控件类型、枚举选项与单位描述。`dataFields` 为匹配数据字段，每项包含 `key`（条件的 `contextKey`）、`label`、`component`、`unit` 与 `options`。
+
+匹配请求体：
+
+```json
+{
+  "ruleId": 1,
+  "data": {
+    "tags": [2],
+    "scores": [85],
+    "occurredAt": "2026-06-01"
+  }
+}
+```
+
+`data` 的键必须为配置中的数据字段，未知字段返回 `400`。`select` 与 `input` 字段接受整数或整数数组，`select` 值必须属于选项范围；`datepicker` 字段接受日期字符串或日期字符串数组。空字段或缺省字段按实际值为空参与匹配。
+
+匹配响应字段：`id`、`ruleId`、`ruleName`、`ruleRevision`、`ruleDescription`、`data`、`matched`、`trace`（文本过程）、`traceEntries`（结构化过程节点树）、`error`（规则校验或引擎错误，省略表示无错误）、`createdAt`。`traceEntries` 节点包含 `kind`（`group`、`condition`、`note`）、`message`、`passed` 与 `children`。
 
 ## 数据存储
 
@@ -139,7 +162,23 @@ CREATE TABLE IF NOT EXISTS rules (
 );
 ```
 
-`document` 保存 `rule.Document` 的 JSON 文本，包含 `version`、`scope` 与 `tokens`。旧数据库启动时自动补充 `revision` 列。时间字段使用 UTC 的 RFC 3339 格式，前端按本地时区展示。数据库驱动为纯 Go 的 `modernc.org/sqlite`，无需 CGO。
+```sql
+CREATE TABLE IF NOT EXISTS match_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rule_id INTEGER NOT NULL,
+    rule_name TEXT NOT NULL,
+    rule_revision INTEGER NOT NULL,
+    rule_description TEXT NOT NULL,
+    data TEXT NOT NULL,
+    matched INTEGER NOT NULL,
+    trace TEXT NOT NULL,
+    trace_entries TEXT NOT NULL,
+    error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+```
+
+`document` 保存 `rule.Document` 的 JSON 文本，包含 `version`、`scope` 与 `tokens`。`match_logs` 保存每次匹配的规则快照（编号、名称、修订号、描述）、输入数据 JSON、命中标记、文本过程、结构化过程节点树与引擎错误，规则删除后记录仍可查询。旧数据库启动时自动补充 `revision` 列并创建 `match_logs` 表。时间字段使用 UTC 的 RFC 3339 格式，前端按本地时区展示。数据库驱动为纯 Go 的 `modernc.org/sqlite`，无需 CGO。
 
 ## 测试与构建
 
@@ -148,4 +187,4 @@ go test ./...
 cd web && pnpm build
 ```
 
-后端集成测试使用真实 `ruleforge` Runtime、真实 SQLite 文件与 `httptest` 服务，覆盖配置加载、元数据、预览校验、规则增删改查、并发冲突、错误场景、静态资源回退与持久化。GitHub Actions 在 `main` 推送与 Pull Request 时执行后端测试、前端构建，并使用 `github.com/oxyuan/ruleforge@main` 运行兼容性检查。
+后端集成测试使用真实 `ruleforge` Runtime、真实 SQLite 文件与 `httptest` 服务，覆盖配置加载、元数据、预览校验、规则增删改查、数据匹配与日志持久化、并发冲突、错误场景、静态资源回退与持久化。GitHub Actions 在 `main` 推送与 Pull Request 时执行后端测试、前端构建，并使用 `github.com/oxyuan/ruleforge@main` 运行兼容性检查。

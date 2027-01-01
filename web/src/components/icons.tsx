@@ -123,3 +123,21 @@ export function AlertCircleIcon({ size = 15 }: IconProps) {
     </svg>
   )
 }
+
+export function PlayIcon({ size = 14 }: IconProps) {
+  return (
+    <svg {...iconProps(size)}>
+      <path d="m7 4 12 8-12 8Z" />
+    </svg>
+  )
+}
+
+export function HistoryIcon({ size = 18 }: IconProps) {
+  return (
+    <svg {...iconProps(size)}>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  )
+}

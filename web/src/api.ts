@@ -1,4 +1,12 @@
-import type { MetaPage, PreviewResult, RulePayload, RuleRecord, Token } from './types'
+import type {
+  MatchPayload,
+  MatchRecord,
+  MetaPage,
+  PreviewResult,
+  RulePayload,
+  RuleRecord,
+  Token,
+} from './types'
 
 export class ApiError extends Error {
   status: number
@@ -79,6 +87,21 @@ export function updateRule(id: number, payload: RulePayload): Promise<RuleRecord
 
 export function deleteRule(id: number): Promise<void> {
   return request<void>(`/api/rules/${id}`, { method: 'DELETE' })
+}
+
+export function fetchMatches(): Promise<MatchRecord[]> {
+  return request<MatchRecord[]>('/api/matches')
+}
+
+export function fetchMatch(id: number): Promise<MatchRecord> {
+  return request<MatchRecord>(`/api/matches/${id}`)
+}
+
+export function createMatch(payload: MatchPayload): Promise<MatchRecord> {
+  return request<MatchRecord>('/api/matches', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
 }
 
 export function errorMessage(error: unknown): string {

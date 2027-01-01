@@ -30,9 +30,18 @@ export interface Connector {
   label: string
 }
 
+export interface MatchField {
+  key: string
+  label: string
+  component: ComponentKind
+  unit?: string
+  options?: Option[]
+}
+
 export interface MetaPage {
   configList: MetaConfig[]
   connectors: Connector[]
+  dataFields?: MatchField[]
 }
 
 export interface RuleRecord {
@@ -54,4 +63,32 @@ export interface RulePayload {
 
 export interface PreviewResult {
   description: string
+}
+
+export interface TraceEntry {
+  kind: 'group' | 'condition' | 'note'
+  message: string
+  passed?: boolean
+  children?: TraceEntry[]
+}
+
+export type MatchData = Record<string, number | number[] | string | string[]>
+
+export interface MatchRecord {
+  id: number
+  ruleId: number
+  ruleName: string
+  ruleRevision: number
+  ruleDescription: string
+  data: MatchData
+  matched: boolean
+  trace: string
+  traceEntries: TraceEntry[]
+  error?: string
+  createdAt: string
+}
+
+export interface MatchPayload {
+  ruleId: number
+  data: MatchData
 }

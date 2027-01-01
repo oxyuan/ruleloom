@@ -37,7 +37,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              *addr,
-		Handler:           httpapi.NewHandler(st, loaded.Runtime, loaded.Scope, *webDir),
+		Handler:           httpapi.NewHandler(st, loaded, *webDir),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

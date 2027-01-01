@@ -10,8 +10,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/oxyuan/ruleforge"
 	"github.com/oxyuan/ruleforge/condition"
@@ -19,6 +21,7 @@ import (
 	"github.com/oxyuan/ruleforge/meta"
 	"github.com/oxyuan/ruleforge/render"
 	"github.com/oxyuan/ruleforge/rule"
+	"github.com/oxyuan/ruleloom/internal/rules"
 	"github.com/oxyuan/ruleloom/internal/store"
 )
 
@@ -26,6 +29,7 @@ type Server struct {
 	store     *store.Store
 	runtime   *ruleforge.Runtime
 	scope     condition.Scope
+	fields    []rules.Field
 	staticDir string
 	metaPage  meta.Page
 	metaErr   error
@@ -57,11 +61,35 @@ type errorResponse struct {
 	TokenIndex *int   `json:"tokenIndex,omitempty"`
 }
 
-func NewHandler(st *store.Store, rt *ruleforge.Runtime, scope condition.Scope, staticDir string) http.Handler {
-	server := &Server{store: st, runtime: rt, scope: scope, staticDir: staticDir}
-	page, err := rt.PageForScope(scope)
+type metaResponse struct {
+	meta.Page
+	DataFields []rules.Field `json:"dataFields"`
+}
+
+type matchRequest struct {
+	RuleID int64                      `json:"ruleId"`
+	Data   map[string]json.RawMessage `json:"data"`
+}
+
+type matchResponse struct {
+	ID              int64             `json:"id"`
+	RuleID          int64             `json:"ruleId"`
+	RuleName        string            `json:"ruleName"`
+	RuleRevision    int               `json:"ruleRevision"`
+	RuleDescription string            `json:"ruleDescription"`
+	Data            json.RawMessage   `json:"data"`
+	Matched         bool              `json:"matched"`
+	Trace           string            `json:"trace"`
+	TraceEntries    []rule.TraceEntry `json:"traceEntries"`
+	Error           string            `json:"error,omitempty"`
+	CreatedAt       string            `json:"createdAt"`
+}
+
+func NewHandler(st *store.Store, loaded *rules.Loaded, staticDir string) http.Handler {
+	server := &Server{store: st, runtime: loaded.Runtime, scope: loaded.Scope, fields: loaded.Fields, staticDir: staticDir}
+	page, err := loaded.Runtime.PageForScope(loaded.Scope)
 	if err == nil && len(page.Configs) == 0 {
-		err = fmt.Errorf("作用域没有可用条件: %s", scope)
+		err = fmt.Errorf("作用域没有可用条件: %s", loaded.Scope)
 	}
 	server.metaPage = page
 	server.metaErr = err
@@ -73,6 +101,9 @@ func NewHandler(st *store.Store, rt *ruleforge.Runtime, scope condition.Scope, s
 	mux.HandleFunc("GET /api/rules/{id}", server.handleGetRule)
 	mux.HandleFunc("PUT /api/rules/{id}", server.handleUpdateRule)
 	mux.HandleFunc("DELETE /api/rules/{id}", server.handleDeleteRule)
+	mux.HandleFunc("GET /api/matches", server.handleListMatches)
+	mux.HandleFunc("POST /api/matches", server.handleCreateMatch)
+	mux.HandleFunc("GET /api/matches/{id}", server.handleGetMatch)
 	mux.HandleFunc("/api/", server.handleAPINotFound)
 	mux.HandleFunc("/", server.handleStatic)
 	return mux
@@ -83,7 +114,7 @@ func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusInternalServerError, s.metaErr.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, s.metaPage)
+	writeJSON(w, http.StatusOK, metaResponse{Page: s.metaPage, DataFields: s.fields})
 }
 
 func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
@@ -184,6 +215,222 @@ func (s *Server) handleDeleteRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
+	var req matchRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.RuleID <= 0 {
+		writeError(w, http.StatusBadRequest, "规则编号必须为正整数")
+		return
+	}
+	record, err := s.store.Get(r.Context(), req.RuleID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, store.ErrNotFound.Error())
+		return
+	}
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	ctx, err := s.buildMatchContext(req.Data)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	data, err := encodeMatchData(req.Data)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	entry := store.MatchLog{
+		RuleID:          record.ID,
+		RuleName:        record.Name,
+		RuleRevision:    record.Revision,
+		RuleDescription: render.Describe(s.runtime.Engine(), record.Document.Tokens),
+		Data:            data,
+	}
+	result := s.runtime.MatchDocument(record.Document, ctx)
+	entry.Trace = result.Trace
+	entry.TraceEntries = result.TraceEntries
+	if result.Err != nil {
+		entry.Err = result.Err.Error()
+	} else {
+		entry.Matched = result.Matched
+	}
+	saved, err := s.store.CreateMatch(r.Context(), entry)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, toMatchResponse(saved))
+}
+
+func (s *Server) handleListMatches(w http.ResponseWriter, r *http.Request) {
+	records, err := s.store.ListMatches(r.Context())
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	result := make([]matchResponse, 0, len(records))
+	for _, record := range records {
+		result = append(result, toMatchResponse(record))
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) handleGetMatch(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(w, r)
+	if !ok {
+		return
+	}
+	record, err := s.store.GetMatch(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "匹配记录不存在")
+		return
+	}
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toMatchResponse(record))
+}
+
+func (s *Server) buildMatchContext(data map[string]json.RawMessage) (*rule.Context, error) {
+	ctx := rule.NewContext()
+	known := make(map[string]rules.Field, len(s.fields))
+	for _, field := range s.fields {
+		known[field.Key] = field
+	}
+	keys := make([]string, 0, len(data))
+	for key := range data {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		field, ok := known[key]
+		if !ok {
+			return nil, fmt.Errorf("未知数据字段: %s", key)
+		}
+		raw := data[key]
+		if len(raw) == 0 || string(raw) == "null" {
+			continue
+		}
+		switch field.Component {
+		case string(rule.ComponentSelect), string(rule.ComponentInput):
+			values, err := parseMatchInts(raw)
+			if err != nil {
+				return nil, fmt.Errorf("数据字段「%s」需要整数或整数数组", field.Label)
+			}
+			if field.Component == string(rule.ComponentSelect) {
+				if err := validateMatchOptions(field, values); err != nil {
+					return nil, err
+				}
+			}
+			ctx.Set(key, values)
+		case string(rule.ComponentDatePicker):
+			values, err := parseMatchDates(raw)
+			if err != nil {
+				return nil, fmt.Errorf("数据字段「%s」%s", field.Label, err.Error())
+			}
+			ctx.Set(key, values)
+		default:
+			return nil, fmt.Errorf("数据字段「%s」组件不受支持", field.Label)
+		}
+	}
+	return ctx, nil
+}
+
+func parseMatchInts(raw json.RawMessage) ([]int, error) {
+	var single int
+	if err := json.Unmarshal(raw, &single); err == nil {
+		return []int{single}, nil
+	}
+	var multiple []int
+	if err := json.Unmarshal(raw, &multiple); err != nil {
+		return nil, err
+	}
+	if multiple == nil {
+		return []int{}, nil
+	}
+	return multiple, nil
+}
+
+func validateMatchOptions(field rules.Field, values []int) error {
+	if len(field.Options) == 0 {
+		return nil
+	}
+	allowed := make(map[int]struct{}, len(field.Options))
+	for _, option := range field.Options {
+		code, err := strconv.Atoi(strings.TrimSpace(option.Value))
+		if err != nil {
+			continue
+		}
+		allowed[code] = struct{}{}
+	}
+	for _, value := range values {
+		if _, ok := allowed[value]; !ok {
+			return fmt.Errorf("数据字段「%s」的值 %d 不在可选范围内", field.Label, value)
+		}
+	}
+	return nil
+}
+
+func parseMatchDates(raw json.RawMessage) ([]time.Time, error) {
+	var rawValues []string
+	if err := json.Unmarshal(raw, &rawValues); err != nil {
+		var single string
+		if err := json.Unmarshal(raw, &single); err != nil {
+			return nil, fmt.Errorf("需要日期字符串或日期字符串数组")
+		}
+		rawValues = []string{single}
+	}
+	dates := make([]time.Time, 0, len(rawValues))
+	for _, value := range rawValues {
+		date, err := condition.ParseDate(value)
+		if err != nil {
+			return nil, fmt.Errorf("日期格式无效: %s", value)
+		}
+		dates = append(dates, date)
+	}
+	return dates, nil
+}
+
+func encodeMatchData(data map[string]json.RawMessage) (json.RawMessage, error) {
+	if len(data) == 0 {
+		return json.RawMessage("{}"), nil
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return nil, fmt.Errorf("序列化匹配数据失败: %w", err)
+	}
+	return raw, nil
+}
+
+func toMatchResponse(record store.MatchLog) matchResponse {
+	data := record.Data
+	if len(data) == 0 {
+		data = json.RawMessage("{}")
+	}
+	entries := record.TraceEntries
+	if entries == nil {
+		entries = []rule.TraceEntry{}
+	}
+	return matchResponse{
+		ID:              record.ID,
+		RuleID:          record.RuleID,
+		RuleName:        record.RuleName,
+		RuleRevision:    record.RuleRevision,
+		RuleDescription: record.RuleDescription,
+		Data:            data,
+		Matched:         record.Matched,
+		Trace:           record.Trace,
+		TraceEntries:    entries,
+		Error:           record.Err,
+		CreatedAt:       record.CreatedAt,
+	}
 }
 
 func (s *Server) handleAPINotFound(w http.ResponseWriter, _ *http.Request) {

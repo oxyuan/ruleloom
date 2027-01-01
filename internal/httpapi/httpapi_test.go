@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -56,7 +57,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 		t.Fatalf("打开数据库失败: %v", err)
 	}
 	loaded := loadRuntime(t)
-	server := httptest.NewServer(httpapi.NewHandler(st, loaded.Runtime, loaded.Scope, ""))
+	server := httptest.NewServer(httpapi.NewHandler(st, loaded, ""))
 	t.Cleanup(func() {
 		server.Close()
 		st.Close()
@@ -437,6 +438,161 @@ func TestRuleValidationErrors(t *testing.T) {
 	}
 }
 
+type matchResponse struct {
+	ID              int64             `json:"id"`
+	RuleID          int64             `json:"ruleId"`
+	RuleName        string            `json:"ruleName"`
+	RuleRevision    int               `json:"ruleRevision"`
+	RuleDescription string            `json:"ruleDescription"`
+	Data            map[string]any    `json:"data"`
+	Matched         bool              `json:"matched"`
+	Trace           string            `json:"trace"`
+	TraceEntries    []rule.TraceEntry `json:"traceEntries"`
+	Error           string            `json:"error"`
+	CreatedAt       string            `json:"createdAt"`
+}
+
+func TestMatchEndpointAndLogs(t *testing.T) {
+	server := newTestServer(t)
+
+	status, raw := doJSON(t, http.MethodGet, server.URL+"/api/meta", nil)
+	if status != http.StatusOK {
+		t.Fatalf("读取元数据失败: %d %s", status, raw)
+	}
+	metaBody := decode[struct {
+		DataFields []struct {
+			Key       string `json:"key"`
+			Label     string `json:"label"`
+			Component string `json:"component"`
+		} `json:"dataFields"`
+	}](t, raw)
+	if len(metaBody.DataFields) != 5 || metaBody.DataFields[0].Key != "tags" || metaBody.DataFields[0].Label != "标签" {
+		t.Fatalf("匹配数据字段元数据不正确: %+v", metaBody.DataFields)
+	}
+
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
+		Name: "加急高分订单",
+		Tokens: []rule.Token{
+			rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("2"),
+			rule.NewOperatorToken(rule.OpAnd),
+			rule.NewConditionToken(11), rule.NewOperatorToken(rule.OpGreaterThanOrEqual), rule.NewValueToken("80"),
+		},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("创建规则失败: %d %s", status, raw)
+	}
+	created := decode[ruleResponse](t, raw)
+
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/matches", map[string]any{
+		"ruleId": created.ID,
+		"data": map[string]any{
+			"tags":   []int{2},
+			"scores": []int{85},
+		},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("执行匹配失败: %d %s", status, raw)
+	}
+	hit := decode[matchResponse](t, raw)
+	if hit.ID <= 0 || !hit.Matched || hit.Error != "" || hit.RuleID != created.ID || hit.RuleName != "加急高分订单" {
+		t.Fatalf("命中结果不正确: %+v", hit)
+	}
+	if !strings.Contains(hit.Trace, "标签") || !strings.Contains(hit.Trace, "评分") || len(hit.TraceEntries) == 0 {
+		t.Fatalf("匹配过程未记录: %+v", hit)
+	}
+	if hit.CreatedAt == "" || hit.RuleDescription == "" {
+		t.Fatalf("匹配记录缺少字段: %+v", hit)
+	}
+
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/matches", map[string]any{
+		"ruleId": created.ID,
+		"data": map[string]any{
+			"tags":   []int{2},
+			"scores": []int{50},
+		},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("执行未命中匹配失败: %d %s", status, raw)
+	}
+	miss := decode[matchResponse](t, raw)
+	if miss.Matched {
+		t.Fatalf("低分数据不应命中: %+v", miss)
+	}
+
+	dateRule := []rule.Token{
+		rule.NewConditionToken(12), rule.NewOperatorToken(rule.OpGreaterThan), rule.NewValueToken("2026-01-01"),
+	}
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
+		Name:   "2026 年之后",
+		Tokens: dateRule,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("创建日期规则失败: %d %s", status, raw)
+	}
+	dateRecord := decode[ruleResponse](t, raw)
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/matches", map[string]any{
+		"ruleId": dateRecord.ID,
+		"data":   map[string]any{"occurredAt": "2026-06-01"},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("执行日期匹配失败: %d %s", status, raw)
+	}
+	dateHit := decode[matchResponse](t, raw)
+	if !dateHit.Matched {
+		t.Fatalf("日期匹配应命中: %+v", dateHit)
+	}
+
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/matches", nil)
+	if status != http.StatusOK {
+		t.Fatalf("读取匹配记录失败: %d %s", status, raw)
+	}
+	list := decode[[]matchResponse](t, raw)
+	if len(list) != 3 || list[0].ID != dateHit.ID || list[2].ID != hit.ID {
+		t.Fatalf("匹配记录列表顺序不正确: %+v", list)
+	}
+
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/matches/"+strconv.FormatInt(hit.ID, 10), nil)
+	if status != http.StatusOK {
+		t.Fatalf("读取匹配详情失败: %d %s", status, raw)
+	}
+	detail := decode[matchResponse](t, raw)
+	if detail.ID != hit.ID || detail.Trace != hit.Trace || len(detail.TraceEntries) != len(hit.TraceEntries) {
+		t.Fatalf("匹配详情不一致: %+v", detail)
+	}
+
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/matches", map[string]any{
+		"ruleId": 9999,
+		"data":   map[string]any{},
+	})
+	if status != http.StatusNotFound {
+		t.Fatalf("不存在的规则应返回 404: %d %s", status, raw)
+	}
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/matches/9999", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("不存在的匹配记录应返回 404: %d %s", status, raw)
+	}
+	badCases := []struct {
+		name string
+		data map[string]any
+	}{
+		{name: "未知字段", data: map[string]any{"unknown": 1}},
+		{name: "整数类型错误", data: map[string]any{"scores": "high"}},
+		{name: "枚举越界", data: map[string]any{"tags": []int{9}}},
+		{name: "日期格式错误", data: map[string]any{"occurredAt": "invalid"}},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			status, raw := doJSON(t, http.MethodPost, server.URL+"/api/matches", map[string]any{
+				"ruleId": created.ID,
+				"data":   tc.data,
+			})
+			if status != http.StatusBadRequest {
+				t.Fatalf("非法匹配数据应返回 400: %d %s", status, raw)
+			}
+		})
+	}
+}
+
 func TestStaticServing(t *testing.T) {
 	staticDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(staticDir, "assets"), 0o755); err != nil {
@@ -454,7 +610,7 @@ func TestStaticServing(t *testing.T) {
 		t.Fatalf("打开数据库失败: %v", err)
 	}
 	loaded := loadRuntime(t)
-	server := httptest.NewServer(httpapi.NewHandler(st, loaded.Runtime, loaded.Scope, staticDir))
+	server := httptest.NewServer(httpapi.NewHandler(st, loaded, staticDir))
 	t.Cleanup(func() {
 		server.Close()
 		st.Close()

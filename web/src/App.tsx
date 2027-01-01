@@ -1,25 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { deleteRule, errorMessage, fetchMeta, fetchRules } from './api'
+import { deleteRule, errorMessage, fetchMatches, fetchMeta, fetchRules } from './api'
 import { ConfirmDialog } from './components/ConfirmDialog'
+import { MatchCreatePage } from './components/MatchCreatePage'
+import { MatchDetailPage } from './components/MatchDetailPage'
+import { MatchListPage } from './components/MatchListPage'
 import { RuleEditorPage } from './components/RuleEditorPage'
 import { RuleListPage } from './components/RuleListPage'
 import { AlertCircleIcon, BrandIcon, CheckCircleIcon } from './components/icons'
-import type { MetaPage, RuleRecord } from './types'
+import type { MatchRecord, MetaPage, RuleRecord } from './types'
 
 type Route =
   | { name: 'list' }
   | { name: 'create' }
   | { name: 'edit'; id: number }
+  | { name: 'matches' }
+  | { name: 'matchCreate' }
+  | { name: 'matchDetail'; id: number }
   | { name: 'notfound' }
 
 function parseRoute(pathname: string): Route {
   const path = pathname.replace(/\/+$/, '') || '/'
   if (path === '/') return { name: 'list' }
   if (path === '/new') return { name: 'create' }
+  if (path === '/matches') return { name: 'matches' }
+  if (path === '/matches/new') return { name: 'matchCreate' }
   const match = /^\/rules\/(\d+)\/edit$/.exec(path)
   if (match) {
     const id = Number(match[1])
     if (Number.isInteger(id) && id > 0) return { name: 'edit', id }
+  }
+  const matchDetail = /^\/matches\/(\d+)$/.exec(path)
+  if (matchDetail) {
+    const id = Number(matchDetail[1])
+    if (Number.isInteger(id) && id > 0) return { name: 'matchDetail', id }
   }
   return { name: 'notfound' }
 }
@@ -31,6 +44,10 @@ export function App() {
   const [rules, setRules] = useState<RuleRecord[]>([])
   const [rulesError, setRulesError] = useState('')
   const [rulesLoading, setRulesLoading] = useState(true)
+  const [matches, setMatches] = useState<MatchRecord[]>([])
+  const [matchesError, setMatchesError] = useState('')
+  const [matchesLoading, setMatchesLoading] = useState(true)
+  const [matchQuery, setMatchQuery] = useState('')
   const [notice, setNotice] = useState('')
   const [pendingDelete, setPendingDelete] = useState<RuleRecord | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -62,10 +79,23 @@ export function App() {
       .finally(() => setRulesLoading(false))
   }, [])
 
+  const loadMatches = useCallback(() => {
+    setMatchesLoading(true)
+    setMatchesError('')
+    fetchMatches()
+      .then((list) => {
+        setMatches(list)
+        setMatchesError('')
+      })
+      .catch((error: unknown) => setMatchesError(errorMessage(error)))
+      .finally(() => setMatchesLoading(false))
+  }, [])
+
   useEffect(() => {
     loadMeta()
     loadRules()
-  }, [loadMeta, loadRules])
+    loadMatches()
+  }, [loadMeta, loadRules, loadMatches])
 
   useEffect(() => {
     dirtyRef.current = editorDirty
@@ -142,6 +172,12 @@ export function App() {
     navigate('/', true)
   }
 
+  function handleMatchDone(record: MatchRecord) {
+    setMatches((current) => [record, ...current.filter((item) => item.id !== record.id)])
+    setNotice(`已对规则「${record.ruleName}」执行匹配`)
+    navigate(`/matches/${record.id}`)
+  }
+
   async function confirmDelete() {
     if (!pendingDelete) return
     const rule = pendingDelete
@@ -203,6 +239,21 @@ export function App() {
               }}
             >
               新建规则
+            </a>
+            <a
+              href="/matches"
+              className={
+                route.name === 'matches' || route.name === 'matchCreate' || route.name === 'matchDetail'
+                  ? 'active'
+                  : ''
+              }
+              onClick={(event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                event.preventDefault()
+                requestNavigate('/matches')
+              }}
+            >
+              匹配记录
             </a>
           </nav>
         </div>
@@ -272,6 +323,43 @@ export function App() {
               {metaError ? '规则元数据不可用，无法编辑规则。' : '正在加载规则元数据…'}
             </p>
           ))}
+        {route.name === 'matches' && (
+          <MatchListPage
+            fields={meta?.dataFields ?? []}
+            matches={matches}
+            loading={matchesLoading}
+            error={matchesError}
+            query={matchQuery}
+            onQueryChange={setMatchQuery}
+            onCreate={() => navigate('/matches/new')}
+            onOpen={(record) => navigate(`/matches/${record.id}`)}
+            onRetry={loadMatches}
+          />
+        )}
+        {route.name === 'matchCreate' &&
+          (meta ? (
+            <MatchCreatePage
+              meta={meta}
+              rules={rules}
+              rulesLoading={rulesLoading}
+              rulesError={rulesError}
+              onDone={handleMatchDone}
+              onBack={() => navigate('/matches')}
+              onCreateRule={() => navigate('/new')}
+            />
+          ) : (
+            <p className="editor-loading">
+              {metaError ? '规则元数据不可用，无法执行匹配。' : '正在加载规则元数据…'}
+            </p>
+          ))}
+        {route.name === 'matchDetail' && (
+          <MatchDetailPage
+            key={`match-${route.id}`}
+            id={route.id}
+            fields={meta?.dataFields ?? []}
+            onBack={() => navigate('/matches')}
+          />
+        )}
         {route.name === 'notfound' && (
           <div className="notfound">
             <h2>页面不存在</h2>
