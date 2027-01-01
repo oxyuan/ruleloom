@@ -11,26 +11,24 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/oxyuan/ruleforge"
-	"github.com/oxyuan/ruleforge/condition"
+	"github.com/oxyuan/ruleforge/binding"
+	"github.com/oxyuan/ruleforge/config"
 	"github.com/oxyuan/ruleforge/engine"
 	"github.com/oxyuan/ruleforge/meta"
 	"github.com/oxyuan/ruleforge/render"
 	"github.com/oxyuan/ruleforge/rule"
-	"github.com/oxyuan/ruleloom/internal/rules"
 	"github.com/oxyuan/ruleloom/internal/store"
 )
 
 type scopeState struct {
 	value   string
 	runtime *ruleforge.Runtime
-	fields  []rules.Field
+	binder  *binding.Binder
 }
 
 type configState struct {
@@ -78,7 +76,7 @@ type scopeMetaResponse struct {
 	Value      string           `json:"value"`
 	ConfigList []meta.Config    `json:"configList"`
 	Connectors []meta.Connector `json:"connectors"`
-	DataFields []rules.Field    `json:"dataFields"`
+	DataFields []meta.Field     `json:"dataFields"`
 }
 
 type metaResponse struct {
@@ -134,18 +132,18 @@ func NewHandler(st *store.Store, staticDir string) (http.Handler, error) {
 }
 
 func parseConfigState(raw string) (*configState, error) {
-	configs, err := rules.Parse([]byte(raw))
+	configs, err := config.Parse([]byte(raw))
 	if err != nil {
 		return nil, err
 	}
-	loaded, err := rules.Build(configs)
+	loaded, err := config.Build(configs)
 	if err != nil {
 		return nil, err
 	}
 	return buildConfigState(loaded)
 }
 
-func buildConfigState(loaded *rules.Loaded) (*configState, error) {
+func buildConfigState(loaded *config.Catalog) (*configState, error) {
 	loadedScopes := loaded.Scopes()
 	state := &configState{
 		scopes:     make([]scopeState, 0, len(loadedScopes)),
@@ -154,24 +152,25 @@ func buildConfigState(loaded *rules.Loaded) (*configState, error) {
 	scopeMetas := make([]scopeMetaResponse, 0, len(loadedScopes))
 	for _, scope := range loadedScopes {
 		name := string(scope.Name)
-		page, err := scope.Runtime.PageForScope(scope.Name)
-		if err != nil {
-			return nil, err
-		}
+		page := scope.Page
 		if len(page.Configs) == 0 {
 			return nil, fmt.Errorf("作用域没有可用条件: %s", name)
+		}
+		binder, err := binding.New(page.Fields)
+		if err != nil {
+			return nil, fmt.Errorf("初始化输入绑定失败: %w", err)
 		}
 		state.scopeIndex[name] = len(state.scopes)
 		state.scopes = append(state.scopes, scopeState{
 			value:   name,
 			runtime: scope.Runtime,
-			fields:  scope.Fields,
+			binder:  binder,
 		})
 		scopeMetas = append(scopeMetas, scopeMetaResponse{
 			Value:      name,
 			ConfigList: page.Configs,
 			Connectors: page.Connectors,
-			DataFields: scope.Fields,
+			DataFields: page.Fields,
 		})
 	}
 	state.metaPayload = metaResponse{Scopes: scopeMetas}
@@ -391,7 +390,7 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx, err := s.buildMatchContext(scope.fields, req.Data)
+	ctx, err := scope.binder.BuildContext(req.Data)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -453,106 +452,6 @@ func (s *Server) handleGetMatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, toMatchResponse(record))
-}
-
-func (s *Server) buildMatchContext(fields []rules.Field, data map[string]json.RawMessage) (*rule.Context, error) {
-	ctx := rule.NewContext()
-	known := make(map[string]rules.Field, len(fields))
-	for _, field := range fields {
-		known[field.Key] = field
-	}
-	keys := make([]string, 0, len(data))
-	for key := range data {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		field, ok := known[key]
-		if !ok {
-			return nil, fmt.Errorf("未知数据字段: %s", key)
-		}
-		raw := data[key]
-		if len(raw) == 0 || string(raw) == "null" {
-			continue
-		}
-		switch field.Component {
-		case string(rule.ComponentSelect), string(rule.ComponentInput):
-			values, err := parseMatchInts(raw)
-			if err != nil {
-				return nil, fmt.Errorf("数据字段「%s」需要整数或整数数组", field.Label)
-			}
-			if field.Component == string(rule.ComponentSelect) {
-				if err := validateMatchOptions(field, values); err != nil {
-					return nil, err
-				}
-			}
-			ctx.Set(key, values)
-		case string(rule.ComponentDatePicker):
-			values, err := parseMatchDates(raw)
-			if err != nil {
-				return nil, fmt.Errorf("数据字段「%s」%s", field.Label, err.Error())
-			}
-			ctx.Set(key, values)
-		default:
-			return nil, fmt.Errorf("数据字段「%s」组件不受支持", field.Label)
-		}
-	}
-	return ctx, nil
-}
-
-func parseMatchInts(raw json.RawMessage) ([]int, error) {
-	var single int
-	if err := json.Unmarshal(raw, &single); err == nil {
-		return []int{single}, nil
-	}
-	var multiple []int
-	if err := json.Unmarshal(raw, &multiple); err != nil {
-		return nil, err
-	}
-	if multiple == nil {
-		return []int{}, nil
-	}
-	return multiple, nil
-}
-
-func validateMatchOptions(field rules.Field, values []int) error {
-	if len(field.Options) == 0 {
-		return nil
-	}
-	allowed := make(map[int]struct{}, len(field.Options))
-	for _, option := range field.Options {
-		code, err := strconv.Atoi(strings.TrimSpace(option.Value))
-		if err != nil {
-			continue
-		}
-		allowed[code] = struct{}{}
-	}
-	for _, value := range values {
-		if _, ok := allowed[value]; !ok {
-			return fmt.Errorf("数据字段「%s」的值 %d 不在可选范围内", field.Label, value)
-		}
-	}
-	return nil
-}
-
-func parseMatchDates(raw json.RawMessage) ([]time.Time, error) {
-	var rawValues []string
-	if err := json.Unmarshal(raw, &rawValues); err != nil {
-		var single string
-		if err := json.Unmarshal(raw, &single); err != nil {
-			return nil, fmt.Errorf("需要日期字符串或日期字符串数组")
-		}
-		rawValues = []string{single}
-	}
-	dates := make([]time.Time, 0, len(rawValues))
-	for _, value := range rawValues {
-		date, err := condition.ParseDate(value)
-		if err != nil {
-			return nil, fmt.Errorf("日期格式无效: %s", value)
-		}
-		dates = append(dates, date)
-	}
-	return dates, nil
 }
 
 func encodeMatchData(data map[string]json.RawMessage) (json.RawMessage, error) {

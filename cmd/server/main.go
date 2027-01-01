@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/oxyuan/ruleforge/config"
 	"github.com/oxyuan/ruleloom/internal/httpapi"
-	"github.com/oxyuan/ruleloom/internal/rules"
 	"github.com/oxyuan/ruleloom/internal/store"
 )
 
@@ -40,7 +40,7 @@ func main() {
 		log.Fatalf("初始化规则配置失败: %v", err)
 	}
 	scopeNames := make([]string, 0)
-	if configs, err := rules.Parse([]byte(rawConfig)); err == nil {
+	if configs, err := config.Parse([]byte(rawConfig)); err == nil {
 		for _, cfg := range configs {
 			scopeNames = append(scopeNames, strings.TrimSpace(cfg.Scope))
 		}
@@ -82,11 +82,11 @@ func ensureConfig(st *store.Store, seedPath string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("读取初始规则配置失败: %w", err)
 	}
-	configs, err := rules.Parse(seed)
+	configs, err := config.Parse(seed)
 	if err != nil {
 		return "", err
 	}
-	if _, err := rules.Build(configs); err != nil {
+	if _, err := config.Build(configs); err != nil {
 		return "", err
 	}
 	if err := st.SaveConfig(context.Background(), string(seed)); err != nil {

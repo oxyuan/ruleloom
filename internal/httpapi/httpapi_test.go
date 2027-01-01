@@ -14,10 +14,10 @@ import (
 	"testing"
 
 	"github.com/oxyuan/ruleforge/condition"
+	"github.com/oxyuan/ruleforge/config"
 	"github.com/oxyuan/ruleforge/meta"
 	"github.com/oxyuan/ruleforge/rule"
 	"github.com/oxyuan/ruleloom/internal/httpapi"
-	"github.com/oxyuan/ruleloom/internal/rules"
 	"github.com/oxyuan/ruleloom/internal/store"
 )
 
@@ -45,13 +45,103 @@ type errorResponse struct {
 	TokenIndex *int   `json:"tokenIndex"`
 }
 
+const defaultConfigJSON = `[
+  {
+    "scope": "order",
+    "conditions": [
+      {
+        "code": 1,
+        "label": "标签",
+        "component": "select",
+        "operators": ["=", "≠", "in", "not in"],
+        "options": [
+          { "value": "1", "label": "常规" },
+          { "value": "2", "label": "加急" },
+          { "value": "3", "label": "夜间" },
+          { "value": "8", "label": "归档" }
+        ],
+        "contextKey": "tags"
+      },
+      {
+        "code": 2,
+        "label": "优先级",
+        "component": "select",
+        "operators": ["=", "≠", "in", "not in"],
+        "options": [
+          { "value": "1", "label": "低" },
+          { "value": "2", "label": "中" },
+          { "value": "3", "label": "高" },
+          { "value": "8", "label": "紧急" }
+        ],
+        "contextKey": "priorities"
+      },
+      {
+        "code": 3,
+        "label": "状态",
+        "component": "select",
+        "operators": ["=", "≠", "in", "not in"],
+        "options": [
+          { "value": "1", "label": "待处理" },
+          { "value": "2", "label": "已完成" },
+          { "value": "3", "label": "已取消" }
+        ],
+        "contextKey": "statuses"
+      },
+      {
+        "code": 11,
+        "label": "评分",
+        "component": "input",
+        "operators": ["=", ">", "≥", "<", "≤"],
+        "unit": "分",
+        "contextKey": "scores"
+      },
+      {
+        "code": 12,
+        "label": "发生时间",
+        "component": "datepicker",
+        "operators": [">", "≥", "<", "≤"],
+        "unit": "年月日",
+        "contextKey": "occurredAt"
+      }
+    ]
+  },
+  {
+    "scope": "invoice",
+    "conditions": [
+      {
+        "code": 1,
+        "label": "单据类型",
+        "component": "select",
+        "operators": ["=", "≠", "in", "not in"],
+        "options": [
+          { "value": "1", "label": "普通" },
+          { "value": "2", "label": "专用" }
+        ],
+        "contextKey": "invoiceTypes"
+      },
+      {
+        "code": 2,
+        "label": "金额",
+        "component": "input",
+        "operators": ["=", ">", "≥", "<", "≤"],
+        "unit": "元",
+        "contextKey": "amounts"
+      },
+      {
+        "code": 3,
+        "label": "开票日期",
+        "component": "datepicker",
+        "operators": [">", "≥", "<", "≤"],
+        "unit": "年月日",
+        "contextKey": "issuedAt"
+      }
+    ]
+  }
+]`
+
 func defaultConfigRaw(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "ruleset.json"))
-	if err != nil {
-		t.Fatalf("读取默认规则配置失败: %v", err)
-	}
-	return string(raw)
+	return defaultConfigJSON
 }
 
 func newTestServerWithConfig(t *testing.T, config string, staticDir string) *httptest.Server {
@@ -175,6 +265,9 @@ func TestMetaEndpoint(t *testing.T) {
 	if len(tag.Chain[0].Enums) != 4 || tag.Chain[0].Enums[0].Value != "11" || tag.Chain[0].Enums[0].Label != "等于" {
 		t.Fatalf("标签条件符号列表不正确: %+v", tag.Chain[0].Enums)
 	}
+	if tag.ContextKey != "tags" || len(tag.Chain[0].Operators) != 4 || !tag.Chain[0].Operators[0].MultipleValues || tag.Chain[0].Operators[1].MultipleValues {
+		t.Fatalf("标签条件输入键或操作符语义不正确: %+v", tag)
+	}
 	if tag.Chain[1].Component != rule.ComponentSelect || len(tag.Chain[1].Enums) != 4 {
 		t.Fatalf("标签条件右值配置不正确: %+v", tag.Chain[1])
 	}
@@ -215,14 +308,14 @@ func TestConfigEndpoint(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("读取规则配置失败: %d %s", status, raw)
 	}
-	configs := decode[[]rules.Config](t, raw)
+	configs := decode[[]config.Config](t, raw)
 	if len(configs) != 2 || configs[0].Scope != "order" || configs[1].Scope != "invoice" {
 		t.Fatalf("规则配置内容不正确: %+v", configs)
 	}
 
-	configs = append(configs, rules.Config{
+	configs = append(configs, config.Config{
 		Scope: "ticket",
-		Conditions: []rules.ConditionConfig{{
+		Conditions: []config.ConditionConfig{{
 			Code:       1,
 			Label:      "工单类型",
 			Component:  "select",
@@ -244,7 +337,7 @@ func TestConfigEndpoint(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("读取更新后的规则配置失败: %d %s", status, raw)
 	}
-	reloaded := decode[[]rules.Config](t, raw)
+	reloaded := decode[[]config.Config](t, raw)
 	if len(reloaded) != 3 || reloaded[2].Scope != "ticket" {
 		t.Fatalf("保存后的规则配置不正确: %+v", reloaded)
 	}
@@ -327,7 +420,7 @@ func TestConfigEndpoint(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("读取配置失败: %d %s", status, raw)
 	}
-	if len(decode[[]rules.Config](t, raw)) != 3 {
+	if len(decode[[]config.Config](t, raw)) != 3 {
 		t.Fatalf("非法配置不应覆盖已保存配置")
 	}
 }
