@@ -70,11 +70,11 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 | `-addr` | `RULELOOM_ADDR` | `127.0.0.1:8080` | HTTP 监听地址 |
 | `-db` | `RULELOOM_DB` | `data/ruleloom.db` | SQLite 数据库文件 |
 | `-web` | `RULELOOM_WEB` | `web/dist` | 前端构建产物目录 |
-| `-config` | `RULELOOM_CONFIG` | `config/ruleset.json` | 数据库无规则配置时导入的初始规则集文件 |
+| `-config` | `RULELOOM_CONFIG` | 空 | 数据库无规则配置时导入的初始规则集文件；省略时使用内置初始配置 |
 
 ## 规则集配置
 
-规则集配置存储于数据库 `settings` 表（`key = 'ruleset'`），运行时元数据、规则校验、预览与匹配全部从数据库解析读取。首次启动且数据库尚无配置时，服务读取 `config/ruleset.json` 校验后导入数据库；此后修改该文件不会影响运行中的配置，需通过“规则配置”页面或 `PUT /api/config` 更新。
+规则集配置存储于数据库 `settings` 表（`key = 'ruleset'`），运行时元数据、规则校验、预览与匹配全部从数据库解析读取。首次启动且数据库尚无配置时，服务默认导入内置初始配置（包含 `order` 与 `invoice` 两个作用域），也可通过 `-config` 指定初始规则集文件；之后修改初始配置来源不会影响运行中的配置，需通过“规则配置”页面或 `PUT /api/config` 更新。
 
 配置内容为作用域数组，每个元素包含 `scope` 与 `conditions`。默认配置包含 `order` 与 `invoice` 两个作用域：
 
