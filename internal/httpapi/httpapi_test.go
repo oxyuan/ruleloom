@@ -429,6 +429,12 @@ func TestRuleValidationErrors(t *testing.T) {
 	if status != http.StatusNotFound {
 		t.Fatalf("更新不存在规则应返回 404: %d %s", status, raw)
 	}
+
+	oversized := `{"name":"` + strings.Repeat("a", 1<<20) + `","tokens":[]}`
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", oversized)
+	if status != http.StatusRequestEntityTooLarge {
+		t.Fatalf("超大请求体应返回 413: %d %s", status, raw)
+	}
 }
 
 func TestStaticServing(t *testing.T) {

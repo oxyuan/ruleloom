@@ -16,6 +16,7 @@ import (
 	"github.com/oxyuan/ruleforge"
 	"github.com/oxyuan/ruleforge/condition"
 	"github.com/oxyuan/ruleforge/engine"
+	"github.com/oxyuan/ruleforge/meta"
 	"github.com/oxyuan/ruleforge/render"
 	"github.com/oxyuan/ruleforge/rule"
 	"github.com/oxyuan/ruleloom/internal/store"
@@ -26,6 +27,8 @@ type Server struct {
 	runtime   *ruleforge.Runtime
 	scope     condition.Scope
 	staticDir string
+	metaPage  meta.Page
+	metaErr   error
 }
 
 type ruleRequest struct {
@@ -56,6 +59,12 @@ type errorResponse struct {
 
 func NewHandler(st *store.Store, rt *ruleforge.Runtime, scope condition.Scope, staticDir string) http.Handler {
 	server := &Server{store: st, runtime: rt, scope: scope, staticDir: staticDir}
+	page, err := rt.PageForScope(scope)
+	if err == nil && len(page.Configs) == 0 {
+		err = fmt.Errorf("作用域没有可用条件: %s", scope)
+	}
+	server.metaPage = page
+	server.metaErr = err
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/meta", server.handleMeta)
 	mux.HandleFunc("POST /api/preview", server.handlePreview)
@@ -70,16 +79,11 @@ func NewHandler(st *store.Store, rt *ruleforge.Runtime, scope condition.Scope, s
 }
 
 func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {
-	page, err := s.runtime.PageForScope(s.scope)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	if s.metaErr != nil {
+		writeError(w, http.StatusInternalServerError, s.metaErr.Error())
 		return
 	}
-	if len(page.Configs) == 0 {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("作用域没有可用条件: %s", s.scope))
-		return
-	}
-	writeJSON(w, http.StatusOK, page)
+	writeJSON(w, http.StatusOK, s.metaPage)
 }
 
 func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
@@ -275,6 +279,11 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			writeError(w, http.StatusRequestEntityTooLarge, "请求体过大")
+			return false
+		}
 		writeError(w, http.StatusBadRequest, "请求体不是合法 JSON: "+err.Error())
 		return false
 	}

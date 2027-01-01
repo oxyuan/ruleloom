@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/oxyuan/ruleloom/internal/httpapi"
@@ -36,7 +39,20 @@ func main() {
 		Addr:              *addr,
 		Handler:           httpapi.NewHandler(st, loaded.Runtime, loaded.Scope, *webDir),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			log.Printf("服务关闭失败: %v", err)
+		}
+	}()
 	log.Printf("RuleLoom 已启动: http://%s (数据库 %s, 前端目录 %s, 规则配置 %s, 作用域 %s)", *addr, *dbPath, *webDir, *configPath, loaded.Scope)
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("服务启动失败: %v", err)
