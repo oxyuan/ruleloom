@@ -115,11 +115,16 @@ type matchResponse struct {
 
 func NewHandler(st *store.Store, staticDir string) (http.Handler, error) {
 	raw, err := st.GetConfig(context.Background())
-	if err != nil {
-		return nil, err
-	}
-	state, err := parseConfigState(raw)
-	if err != nil {
+	var state *configState
+	switch {
+	case err == nil:
+		state, err = parseConfigState(raw)
+		if err != nil {
+			return nil, err
+		}
+	case errors.Is(err, store.ErrConfigMissing):
+		state = emptyConfigState()
+	default:
 		return nil, err
 	}
 	server := &Server{store: st, staticDir: staticDir, config: state}
@@ -153,6 +158,14 @@ func parseConfigState(raw string) (*configState, error) {
 		return nil, err
 	}
 	return buildConfigState(loaded)
+}
+
+func emptyConfigState() *configState {
+	return &configState{
+		scopes:      []scopeState{},
+		scopeIndex:  map[string]int{},
+		metaPayload: metaResponse{Scopes: []scopeMetaResponse{}},
+	}
 }
 
 func buildConfigState(loaded *config.Catalog) (*configState, error) {
@@ -201,6 +214,10 @@ func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 	raw, err := s.store.GetConfig(r.Context())
+	if errors.Is(err, store.ErrConfigMissing) {
+		writeError(w, http.StatusNotFound, "规则配置尚未设置")
+		return
+	}
 	if err != nil {
 		s.internalError(w, err)
 		return

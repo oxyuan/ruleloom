@@ -435,6 +435,73 @@ func TestConfigEndpoint(t *testing.T) {
 	}
 }
 
+func TestUnconfiguredServerAllowsConfigImport(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "empty.db"))
+	if err != nil {
+		t.Fatalf("打开空数据库失败: %v", err)
+	}
+	handler, err := httpapi.NewHandler(st, "")
+	if err != nil {
+		t.Fatalf("空配置启动服务失败: %v", err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(func() {
+		server.Close()
+		st.Close()
+	})
+
+	status, raw := doJSON(t, http.MethodGet, server.URL+"/api/meta", nil)
+	if status != http.StatusOK {
+		t.Fatalf("未配置时读取元数据失败: %d %s", status, raw)
+	}
+	emptyMeta := decode[struct {
+		Scopes []scopeMetaResponse `json:"scopes"`
+	}](t, raw)
+	if emptyMeta.Scopes == nil || len(emptyMeta.Scopes) != 0 {
+		t.Fatalf("未配置时作用域应为空数组: %+v", emptyMeta.Scopes)
+	}
+
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/config", nil)
+	if status != http.StatusNotFound || !strings.Contains(string(raw), "规则配置尚未设置") {
+		t.Fatalf("未配置时读取配置应返回 404: %d %s", status, raw)
+	}
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
+		Name:  "未配置规则",
+		Scope: "order",
+		Tokens: []rule.Token{
+			rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("2"),
+		},
+	})
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "未知作用域") {
+		t.Fatalf("未配置时创建规则应返回 400: %d %s", status, raw)
+	}
+
+	status, raw = doJSON(t, http.MethodPut, server.URL+"/api/config", defaultConfigRaw(t))
+	if status != http.StatusOK {
+		t.Fatalf("导入规则配置失败: %d %s", status, raw)
+	}
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/meta", nil)
+	if status != http.StatusOK {
+		t.Fatalf("导入后读取元数据失败: %d %s", status, raw)
+	}
+	importedMeta := decode[struct {
+		Scopes []scopeMetaResponse `json:"scopes"`
+	}](t, raw)
+	if len(importedMeta.Scopes) != 2 || importedMeta.Scopes[0].Value != "order" {
+		t.Fatalf("导入后作用域元数据不正确: %+v", importedMeta.Scopes)
+	}
+	status, raw = doJSON(t, http.MethodPost, server.URL+"/api/rules", rulePayload{
+		Name:  "导入后规则",
+		Scope: "order",
+		Tokens: []rule.Token{
+			rule.NewConditionToken(1), rule.NewOperatorToken(rule.OpEqual), rule.NewValueToken("2"),
+		},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("导入配置后创建规则失败: %d %s", status, raw)
+	}
+}
+
 func TestPreviewEndpoint(t *testing.T) {
 	server := newTestServer(t)
 
