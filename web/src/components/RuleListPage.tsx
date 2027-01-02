@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import type { MetaResponse, RuleRecord } from '../types'
-import { buildExpression, findScopeMeta, fromTokens, type ExpressionToken } from '../ruleModel'
+import { buildExpression, findScopeMeta, fromExpression, type ExpressionToken } from '../ruleModel'
 import { ExpressionFlow } from './ExpressionFlow'
 import { AlertCircleIcon, LayersIcon, PencilIcon, PlusIcon, SearchIcon, TrashIcon } from './icons'
 
@@ -40,8 +40,8 @@ export function RuleListPage({
   const displayed = useMemo<DisplayRule[]>(
     () =>
       rules.map((rule) => {
-        const items = fromTokens(rule.tokens)
-        const expression = items ? buildExpression(findScopeMeta(meta, rule.scope), items) : []
+        const items = fromExpression(rule.expression ?? [])
+        const expression = buildExpression(findScopeMeta(meta, rule.scope), items)
         const conditionCount = rule.tokens.filter((token) => token.kind === 'condition').length
         const searchText = [rule.name, rule.scope, rule.description, ...expression.map((token) => token.text)]
           .join(' ')

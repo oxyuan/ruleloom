@@ -32,6 +32,10 @@ func TestRuleCRUD(t *testing.T) {
 	if !strings.Contains(created.Description, "标签") || !strings.Contains(created.Description, "加急") {
 		t.Fatalf("规则描述不正确: %s", created.Description)
 	}
+	if len(created.Expression) != 1 || created.Expression[0].Kind != rule.ExpressionComparison ||
+		created.Expression[0].Condition != "1" || created.Expression[0].Operator != "11" || created.Expression[0].Value != "2" {
+		t.Fatalf("规则表达式结构不正确: %+v", created.Expression)
+	}
 
 	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/rules", nil)
 	if status != http.StatusOK {

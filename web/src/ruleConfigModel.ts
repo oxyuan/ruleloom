@@ -15,7 +15,8 @@ export interface ConditionDraft {
   options: OptionDraft[]
   unit: string
   contextKey: string
-  sources?: string[]
+  aggregate: string
+  sources: string
 }
 
 export interface ScopeDraft {
@@ -88,6 +89,8 @@ export function emptyConditionDraft(components: MetaComponent[], code = '1'): Co
     options: [emptyOptionDraft()],
     unit: '',
     contextKey: '',
+    aggregate: '',
+    sources: '',
   }
 }
 
@@ -110,8 +113,16 @@ function conditionDraftFromConfig(config: RuleConditionConfig): ConditionDraft {
     options: config.component === 'select' && options.length === 0 ? [emptyOptionDraft()] : options,
     unit: config.unit ?? '',
     contextKey: config.contextKey ?? '',
-    ...(config.sources && config.sources.length > 0 ? { sources: [...config.sources] } : {}),
+    aggregate: config.aggregate ?? '',
+    sources: (config.sources ?? []).join(', '),
   }
+}
+
+export function parseSources(value: string): string[] {
+  return value
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item !== '')
 }
 
 export function toScopeDrafts(configs: RuleScopeConfig[]): ScopeDraft[] {
@@ -138,8 +149,13 @@ function toConditionPayload(draft: ConditionDraft): RuleConditionConfig {
   if (draft.contextKey.trim() !== '') {
     payload.contextKey = draft.contextKey.trim()
   }
-  if (draft.sources && draft.sources.length > 0) {
-    payload.sources = [...draft.sources]
+  const aggregate = draft.aggregate.trim()
+  if (aggregate !== '') {
+    payload.aggregate = aggregate
+  }
+  const sources = parseSources(draft.sources)
+  if (sources.length > 0) {
+    payload.sources = sources
   }
   return payload
 }
@@ -219,6 +235,19 @@ export function validateConfig(scopes: ScopeDraft[], components: MetaComponent[]
             errors[conditionFieldKey(condition.id, 'options')] = `选项编码重复：${duplicate.value.trim()}`
           }
         }
+      }
+      const aggregate = condition.aggregate.trim()
+      if (aggregate !== '') {
+        const allowedAggregates = (componentMeta?.aggregates ?? []).map((item) => item.value)
+        if (!allowedAggregates.includes(aggregate)) {
+          errors[conditionFieldKey(condition.id, 'aggregate')] = '当前控件不支持所选聚合方式'
+        }
+      }
+      const sources = parseSources(condition.sources)
+      if (sources.length > 0 && componentMeta && !componentMeta.supportsSources) {
+        errors[conditionFieldKey(condition.id, 'sources')] = '当前控件不支持数据源'
+      } else if (new Set(sources).size !== sources.length) {
+        errors[conditionFieldKey(condition.id, 'sources')] = '数据源不能重复'
       }
     })
   }

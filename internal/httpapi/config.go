@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/oxyuan/ruleforge/config"
-	"github.com/oxyuan/ruleforge/meta"
 	"github.com/oxyuan/ruleforge/rule"
 	"github.com/oxyuan/ruleloom/internal/store"
 )
@@ -25,7 +24,7 @@ func parseConfig(raw string) (*config.Catalog, error) {
 }
 
 func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, meta.BuildMetadata(s.currentConfig().ScopePages()))
+	writeJSON(w, http.StatusOK, s.currentConfig().Metadata())
 }
 
 type configErrorResponse struct {
@@ -99,7 +98,7 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 	}
 	doc, err := buildDocument(scope, req.Tokens)
 	if err != nil {
-		writeRuleError(w, err)
+		writeRuleError(w, err, req.Tokens)
 		return
 	}
 	writeJSON(w, http.StatusOK, previewResponse{Description: scope.Runtime.Describe(doc.Tokens)})

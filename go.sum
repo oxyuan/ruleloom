@@ -14,6 +14,8 @@ github.com/oxyuan/ruleforge v0.1.1-0.20270101173051-6827935b632c h1:BdKfh4GmLpPh
 github.com/oxyuan/ruleforge v0.1.1-0.20270101173051-6827935b632c/go.mod h1:nYE0RjadTc5ILVr7bUP4W9LcSpPTFtzXqhDe57a0qYY=
 github.com/oxyuan/ruleforge v0.1.1-0.20270102073456-d83c46ff40fe h1:CR/eWEVD/w+JCE+e8uUcq74vOTulbWoRTNfZxt/zYb4=
 github.com/oxyuan/ruleforge v0.1.1-0.20270102073456-d83c46ff40fe/go.mod h1:nYE0RjadTc5ILVr7bUP4W9LcSpPTFtzXqhDe57a0qYY=
+github.com/oxyuan/ruleforge v0.1.1-0.20270102080047-b324404be294 h1:/38wB6IdUg/VV8cB1P147maqapLhxb26Tn8J2nRgDJA=
+github.com/oxyuan/ruleforge v0.1.1-0.20270102080047-b324404be294/go.mod h1:nYE0RjadTc5ILVr7bUP4W9LcSpPTFtzXqhDe57a0qYY=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec/go.mod h1:qqbHyh8v60DhA7CoWK5oRCqLrMHRGoxYCSS9EjAz6Eo=
 golang.org/x/mod v0.16.0 h1:QX4fJ0Rr5cPQCF7O9lh9Se4pmwfwskqZfq5moyldzic=

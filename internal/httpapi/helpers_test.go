@@ -25,30 +25,33 @@ type rulePayload struct {
 }
 
 type ruleResponse struct {
-	ID          int64        `json:"id"`
-	Name        string       `json:"name"`
-	Scope       string       `json:"scope"`
-	Version     int          `json:"version"`
-	Tokens      []rule.Token `json:"tokens"`
-	Description string       `json:"description"`
-	CreatedAt   string       `json:"createdAt"`
-	UpdatedAt   string       `json:"updatedAt"`
+	ID          int64             `json:"id"`
+	Name        string            `json:"name"`
+	Scope       string            `json:"scope"`
+	Version     int               `json:"version"`
+	Tokens      []rule.Token      `json:"tokens"`
+	Expression  []rule.Expression `json:"expression"`
+	Description string            `json:"description"`
+	CreatedAt   string            `json:"createdAt"`
+	UpdatedAt   string            `json:"updatedAt"`
 }
 
 type ruleVersionResponse struct {
-	RuleID         int64        `json:"ruleId"`
-	Version        int          `json:"version"`
-	CurrentVersion int          `json:"currentVersion"`
-	Name           string       `json:"name"`
-	Scope          string       `json:"scope"`
-	Tokens         []rule.Token `json:"tokens"`
-	Description    string       `json:"description"`
-	CreatedAt      string       `json:"createdAt"`
+	RuleID         int64             `json:"ruleId"`
+	Version        int               `json:"version"`
+	CurrentVersion int               `json:"currentVersion"`
+	Name           string            `json:"name"`
+	Scope          string            `json:"scope"`
+	Tokens         []rule.Token      `json:"tokens"`
+	Expression     []rule.Expression `json:"expression"`
+	Description    string            `json:"description"`
+	CreatedAt      string            `json:"createdAt"`
 }
 
 type errorResponse struct {
-	Error      string `json:"error"`
-	TokenIndex *int   `json:"tokenIndex"`
+	Error      string                   `json:"error"`
+	TokenIndex *int                     `json:"tokenIndex"`
+	Location   *rule.ExpressionLocation `json:"location"`
 }
 
 const defaultConfigJSON = `[

@@ -37,11 +37,17 @@ func TestMetaEndpoint(t *testing.T) {
 	if response.Components[0].Value != "select" || response.Components[0].Label != "下拉选择器" ||
 		len(response.Components[0].Operators) != 8 || response.Components[0].Operators[1].Symbol != "≠" ||
 		response.Components[0].Operators[1].Label != "不等于" || !response.Components[0].RequiresOptions ||
-		response.Components[0].SupportsUnit || len(response.Components[0].DefaultOperators) != 4 {
+		response.Components[0].SupportsUnit || len(response.Components[0].DefaultOperators) != 4 ||
+		!response.Components[0].SupportsSources || len(response.Components[0].Aggregates) != 0 {
 		t.Fatalf("下拉选择器操作符配置不正确: %+v", response.Components[0])
 	}
+	if response.Components[1].Value != "input" || len(response.Components[1].Aggregates) != 4 ||
+		response.Components[1].Aggregates[0].Value != "min" || response.Components[1].Aggregates[0].Label != "最小值" {
+		t.Fatalf("输入框聚合配置不正确: %+v", response.Components[1])
+	}
 	if response.Components[2].Value != "datepicker" || len(response.Components[2].Operators) != 4 ||
-		response.Components[2].Operators[0].Symbol != ">" || !response.Components[2].SupportsUnit {
+		response.Components[2].Operators[0].Symbol != ">" || !response.Components[2].SupportsUnit ||
+		len(response.Components[2].Aggregates) != 2 {
 		t.Fatalf("日期选择器操作符配置不正确: %+v", response.Components[2])
 	}
 	order := response.Scopes[0]
@@ -332,6 +338,44 @@ func TestUnconfiguredServerAllowsConfigImport(t *testing.T) {
 	}
 }
 
+func TestAggregateConfigEndpoint(t *testing.T) {
+	server := newTestServer(t)
+	updated := `[{"scope":"order","conditions":[
+		{"code":11,"label":"评分","component":"input","operators":[">","≥"],"unit":"分","contextKey":"scores","aggregate":"min","sources":["score-service"]}
+	]}]`
+	status, raw := doJSON(t, http.MethodPut, server.URL+"/api/config", updated)
+	if status != http.StatusOK {
+		t.Fatalf("保存聚合配置失败: %d %s", status, raw)
+	}
+	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/meta", nil)
+	if status != http.StatusOK {
+		t.Fatalf("读取聚合元数据失败: %d %s", status, raw)
+	}
+	metadata := decode[struct {
+		Scopes []scopeMetaResponse `json:"scopes"`
+	}](t, raw)
+	if len(metadata.Scopes) != 1 || len(metadata.Scopes[0].ConfigList) != 1 {
+		t.Fatalf("聚合元数据作用域不正确: %+v", metadata)
+	}
+	configMeta := metadata.Scopes[0].ConfigList[0]
+	if configMeta.Aggregate != "min" || configMeta.AggregateLabel != "最小值" {
+		t.Fatalf("元数据应包含聚合信息: %+v", configMeta)
+	}
+	status, raw = doJSON(t, http.MethodPut, server.URL+"/api/config", `[{"scope":"order","conditions":[
+		{"code":11,"label":"评分","component":"input","operators":[">"],"unit":"分","aggregate":"max","sources":[]},
+		{"code":12,"label":"时间","component":"datepicker","operators":[">"],"unit":"年月日","aggregate":"sum"}
+	]}]`)
+	if status != http.StatusBadRequest {
+		t.Fatalf("不支持的聚合方式应返回 400: %d %s", status, raw)
+	}
+	body := decode[struct {
+		Issues []config.Issue `json:"issues"`
+	}](t, raw)
+	if len(body.Issues) == 0 || body.Issues[0].Field != "aggregate" || body.Issues[0].ConditionIndex != 1 {
+		t.Fatalf("聚合校验问题定位不正确: %+v", body.Issues)
+	}
+}
+
 func TestPreviewEndpoint(t *testing.T) {
 	server := newTestServer(t)
 
@@ -408,6 +452,9 @@ func TestPreviewEndpoint(t *testing.T) {
 			if tc.wantIndex >= 0 {
 				if body.TokenIndex == nil || *body.TokenIndex != tc.wantIndex {
 					t.Fatalf("错误位置不正确: %v, 期望 %d", body.TokenIndex, tc.wantIndex)
+				}
+				if body.Location == nil || len(body.Location.Path) == 0 {
+					t.Fatalf("错误应返回表达式位置: %+v", body)
 				}
 			}
 		})

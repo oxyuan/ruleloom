@@ -19,25 +19,27 @@ type ruleRequest struct {
 }
 
 type ruleResponse struct {
-	ID          int64        `json:"id"`
-	Name        string       `json:"name"`
-	Scope       string       `json:"scope"`
-	Version     int          `json:"version"`
-	Tokens      []rule.Token `json:"tokens"`
-	Description string       `json:"description"`
-	CreatedAt   string       `json:"createdAt"`
-	UpdatedAt   string       `json:"updatedAt"`
+	ID          int64             `json:"id"`
+	Name        string            `json:"name"`
+	Scope       string            `json:"scope"`
+	Version     int               `json:"version"`
+	Tokens      []rule.Token      `json:"tokens"`
+	Expression  []rule.Expression `json:"expression"`
+	Description string            `json:"description"`
+	CreatedAt   string            `json:"createdAt"`
+	UpdatedAt   string            `json:"updatedAt"`
 }
 
 type ruleVersionResponse struct {
-	RuleID         int64        `json:"ruleId"`
-	Version        int          `json:"version"`
-	CurrentVersion int          `json:"currentVersion"`
-	Name           string       `json:"name"`
-	Scope          string       `json:"scope"`
-	Tokens         []rule.Token `json:"tokens"`
-	Description    string       `json:"description"`
-	CreatedAt      string       `json:"createdAt"`
+	RuleID         int64             `json:"ruleId"`
+	Version        int               `json:"version"`
+	CurrentVersion int               `json:"currentVersion"`
+	Name           string            `json:"name"`
+	Scope          string            `json:"scope"`
+	Tokens         []rule.Token      `json:"tokens"`
+	Expression     []rule.Expression `json:"expression"`
+	Description    string            `json:"description"`
+	CreatedAt      string            `json:"createdAt"`
 }
 
 func (s *Server) handleListRules(w http.ResponseWriter, r *http.Request) {
@@ -66,7 +68,7 @@ func (s *Server) handleCreateRule(w http.ResponseWriter, r *http.Request) {
 	}
 	doc, err := buildDocument(scope, req.Tokens)
 	if err != nil {
-		writeRuleError(w, err)
+		writeRuleError(w, err, req.Tokens)
 		return
 	}
 	description := scope.Runtime.Describe(doc.Tokens)
@@ -125,7 +127,7 @@ func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request) {
 	}
 	doc, err := buildDocument(scope, req.Tokens)
 	if err != nil {
-		writeRuleError(w, err)
+		writeRuleError(w, err, req.Tokens)
 		return
 	}
 	description := scope.Runtime.Describe(doc.Tokens)
@@ -204,10 +206,19 @@ func toResponse(state *config.Catalog, record store.Rule) ruleResponse {
 		Scope:       scopeName,
 		Version:     record.Version,
 		Tokens:      tokens,
+		Expression:  expressionOf(tokens),
 		Description: description,
 		CreatedAt:   record.CreatedAt,
 		UpdatedAt:   record.UpdatedAt,
 	}
+}
+
+func expressionOf(tokens []rule.Token) []rule.Expression {
+	expressions, err := rule.ParseExpression(tokens)
+	if err != nil {
+		return []rule.Expression{}
+	}
+	return expressions
 }
 
 func (s *Server) handleListRuleVersions(w http.ResponseWriter, r *http.Request) {
@@ -282,6 +293,7 @@ func toVersionResponse(state *config.Catalog, record store.RuleVersion, currentV
 		Name:           record.Name,
 		Scope:          record.Scope,
 		Tokens:         tokens,
+		Expression:     expressionOf(tokens),
 		Description:    description,
 		CreatedAt:      record.CreatedAt,
 	}

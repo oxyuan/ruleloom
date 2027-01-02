@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { errorMessage, fetchRuleVersions } from '../api'
-import { buildExpression, findScopeMeta, fromTokens } from '../ruleModel'
+import { buildExpression, findScopeMeta, fromExpression } from '../ruleModel'
 import type { MetaResponse, RuleVersionRecord } from '../types'
 import { ExpressionFlow } from './ExpressionFlow'
 import { AlertCircleIcon } from './icons'
@@ -56,7 +56,7 @@ export function RuleVersionsDialog({ meta, ruleId, initialVersion, onClose }: Pr
   }, [onClose])
 
   const selected = versions.find((item) => item.version === selectedVersion) ?? null
-  const parsed = selected ? fromTokens(selected.tokens) : null
+  const parsed = selected ? fromExpression(selected.expression ?? []) : null
   const expression = selected && parsed ? buildExpression(findScopeMeta(meta, selected.scope), parsed) : []
 
   return (

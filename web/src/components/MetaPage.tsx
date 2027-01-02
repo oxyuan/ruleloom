@@ -373,19 +373,24 @@ function ConditionEditor({
   const labelError = showErrors ? errors[conditionFieldKey(condition.id, 'label')] : undefined
   const componentError = showErrors ? errors[conditionFieldKey(condition.id, 'component')] : undefined
   const contextKeyError = showErrors ? errors[conditionFieldKey(condition.id, 'contextKey')] : undefined
+  const aggregateError = showErrors ? errors[conditionFieldKey(condition.id, 'aggregate')] : undefined
   const operatorsError = showErrors ? errors[conditionFieldKey(condition.id, 'operators')] : undefined
   const optionsError = showErrors ? errors[conditionFieldKey(condition.id, 'options')] : undefined
   const unitError = showErrors ? errors[conditionFieldKey(condition.id, 'unit')] : undefined
+  const sourcesError = showErrors ? errors[conditionFieldKey(condition.id, 'sources')] : undefined
   const operatorOptions = componentOptions(components, condition.component)
   const allowedOperatorValues = operatorOptions.map((operator) => operator.symbol)
   const activeComponent = components.find((item) => item.value === condition.component)
   const showsOptions = activeComponent?.requiresOptions ?? condition.component === 'select'
   const showsUnit = activeComponent?.supportsUnit ?? condition.component !== 'select'
+  const showsSources = activeComponent?.supportsSources ?? true
+  const aggregateOptions = activeComponent?.aggregates ?? []
 
   function changeComponent(next: ComponentKind) {
     const nextComponent = components.find((item) => item.value === next)
     const allowed = componentOptions(components, next).map((operator) => operator.symbol)
     const kept = condition.operators.filter((operator) => allowed.includes(operator))
+    const nextAggregates = (nextComponent?.aggregates ?? []).map((item) => item.value)
     onChange({
       ...condition,
       component: next,
@@ -397,6 +402,8 @@ function ConditionEditor({
             : [emptyOptionDraft()]
           : [],
       unit: (nextComponent?.supportsUnit ?? next !== 'select') ? condition.unit : '',
+      aggregate: nextAggregates.includes(condition.aggregate) ? condition.aggregate : '',
+      sources: (nextComponent?.supportsSources ?? true) ? condition.sources : '',
     })
   }
 
@@ -512,6 +519,24 @@ function ConditionEditor({
           {componentError && <span className="field-error">{componentError}</span>}
         </label>
 
+        <label className={`meta-field${aggregateError ? ' has-error' : ''}`}>
+          <span className="field-label">聚合</span>
+          <select
+            aria-label={`${labelPrefix} 聚合`}
+            aria-invalid={aggregateError ? true : undefined}
+            value={condition.aggregate}
+            onChange={(event) => onChange({ ...condition, aggregate: event.target.value })}
+          >
+            <option value="">原始值</option>
+            {aggregateOptions.map((aggregate) => (
+              <option key={aggregate.value} value={aggregate.value}>
+                {aggregate.label}
+              </option>
+            ))}
+          </select>
+          {aggregateError && <span className="field-error">{aggregateError}</span>}
+        </label>
+
         <label className={`meta-field${contextKeyError ? ' has-error' : ''}`}>
           <span className="field-label">数据字段</span>
           <input
@@ -610,6 +635,22 @@ function ConditionEditor({
           {unitError && <span className="field-error">{unitError}</span>}
         </label>
       ) : null}
+
+      {showsSources && (
+        <label className={`meta-field${sourcesError ? ' has-error' : ''}`}>
+          <span className="field-label">数据源</span>
+          <input
+            type="text"
+            aria-label={`${labelPrefix} 数据源`}
+            aria-invalid={sourcesError ? true : undefined}
+            value={condition.sources}
+            placeholder="多个用逗号分隔，可选"
+            autoComplete="off"
+            onChange={(event) => onChange({ ...condition, sources: event.target.value })}
+          />
+          {sourcesError && <span className="field-error">{sourcesError}</span>}
+        </label>
+      )}
     </article>
   )
 }

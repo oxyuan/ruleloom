@@ -103,18 +103,18 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 | 2 | 金额 | input | `=`、`>`、`≥`、`<`、`≤` | 整数，单位“元” |
 | 3 | 开票日期 | datepicker | `>`、`≥`、`<`、`≤` | 日期，单位“年月日” |
 
-`scope` 为作用域名称，数组内不可重复；`conditions` 为条件列表。每个条件包含必填字段 `code`（`[0, 128)` 内唯一）、`label`、`component`（`select`、`input`、`datepicker`）、`operators`，以及可选字段 `options`（`select` 必填）、`unit`（`input`/`datepicker` 可用）、`contextKey`（默认 `condition_<code>`）。条件码在每个作用域内独立编号，不同作用域可复用相同条件码；每个作用域拥有独立的运行时与匹配数据字段。
+`scope` 为作用域名称，数组内不可重复；`conditions` 为条件列表。每个条件包含必填字段 `code`（`[0, 128)` 内唯一）、`label`、`component`（`select`、`input`、`datepicker`）、`operators`，以及可选字段 `options`（`select` 必填）、`unit`（`input`/`datepicker` 可用）、`contextKey`（默认 `condition_<code>`）、`aggregate`（`min`、`max`、`sum`、`count`，可用范围随控件能力）与 `sources`（数据源名称列表）。条件码在每个作用域内独立编号，不同作用域可复用相同条件码；每个作用域拥有独立的运行时与匹配数据字段。`aggregate` 为 `min` 或 `max` 时，条件匹配前先对归一化后的实际值取最小值或最大值再比较；规则描述与追踪过程会标注聚合名称。
 
 配置采用严格 JSON 解析，未知字段与非法配置在启动加载或保存配置时返回错误，非法配置不会覆盖数据库中的现有配置。字段级校验与控件/操作符能力定义来自 ruleforge 的 `config.Validate` 与 `meta.ConfigSchema`，RuleLoom 仅负责序列化与存储。
 
 ## 页面与交互
 
 - 规则列表页 `/`：仅展示每条规则的最新版本，包含可读表达式、作用域、版本号、条件数量与更新时间，支持按名称、作用域或内容搜索、编辑与删除；新建规则仅通过页面右上角的“新建规则”入口进入，搜索条件跨编辑页保留，加载失败可重试。
-- 规则编辑页 `/new`、`/rules/{id}/edit`：新建时可选择作用域，切换作用域会重置规则结构并加载对应条件；编辑时作用域只读并展示当前版本号，可打开“版本记录”查看各版本快照。按分组结构编辑条件，分组自动转换为括号 Token；实时预览展示表达式与引擎描述，整数值在本地即时校验，服务端校验失败时高亮出错位置。
+- 规则编辑页 `/new`、`/rules/{id}/edit`：新建时可选择作用域，切换作用域会重置规则结构并加载对应条件；编辑时作用域只读并展示当前版本号，可打开“版本记录”查看各版本快照。规则结构由服务端返回的 `expression` 渲染，支持聚合条件的名称标注；分组自动转换为括号 Token；实时预览展示表达式与引擎描述，整数值在本地即时校验，服务端校验失败时按 `location` 高亮对应规则项字段。
 - 匹配记录页 `/matches`：按编号倒序展示已执行的匹配记录，包含命中状态、规则名称、规则版本、作用域、匹配数据摘要与执行时间，支持按规则名称、作用域、描述、数据与过程文本搜索。
 - 新建匹配页 `/matches/new`：通过自定义下拉选择已保存规则的最新版本，按所选规则作用域的数据字段填写枚举多选、整数与日期，提交后执行匹配并跳转到详情。
 - 匹配详情页 `/matches/{id}`：展示匹配结果、规则作用域、匹配时的规则版本、规则描述、输入数据与结构化求值过程，枚举值在求值步骤中按“名称(编码)”展示，记录命中或未命中及引擎错误；可打开规则版本记录查看原版本快照。
-- 规则元数据页 `/meta`：以表单编辑作用域与条件定义，支持作用域与条件的添加、删除与排序；条件内逐字段配置条件码、名称、控件、操作符、选项、单位与数据字段。控件能力、可用操作符、默认操作符与条件码上限来自 `/api/meta`，保存前在前端校验必填项与重复项；数据库未配置时展示空白表单；保存成功后立即刷新元数据与规则列表，服务端返回的字段级校验问题在对应字段展示。
+- 规则元数据页 `/meta`：以表单编辑作用域与条件定义，支持作用域与条件的添加、删除与排序；条件内逐字段配置条件码、名称、控件、聚合方式、操作符、选项、单位、数据字段与数据源。控件能力、可用操作符、默认操作符、聚合方式、数据源支持与条件码上限来自 `/api/meta`，保存前在前端校验必填项与重复项；数据库未配置时展示空白表单；保存成功后立即刷新元数据与规则列表，服务端返回的字段级校验问题在对应字段展示。
 - 未保存修改在页面导航、浏览器前进后退、刷新与关闭时都会提示。
 - 编辑已有规则时携带当前版本号更新，其他编辑者已修改同一规则时返回 `409` 并提示刷新；每次成功编辑生成新版本，历史版本保持只读。
 
@@ -166,9 +166,9 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 }
 ```
 
-规则响应字段：`id`、`name`、`scope`、`version`（规则版本号，新建为 1，每次编辑递增）、`tokens`、`description`、`createdAt`、`updatedAt`。创建规则必须提供已配置的 `scope`；更新规则时携带与原规则不同的 `scope` 返回 `400`。`PUT` 携带 `version` 时执行乐观并发校验，版本过期返回 `409`；省略时按无条件更新处理。
+规则响应字段：`id`、`name`、`scope`、`version`（规则版本号，新建为 1，每次编辑递增）、`tokens`、`expression`（保留嵌套分组与连接符的表达式结构）、`description`、`createdAt`、`updatedAt`。创建规则必须提供已配置的 `scope`；更新规则时携带与原规则不同的 `scope` 返回 `400`。`PUT` 携带 `version` 时执行乐观并发校验，版本过期返回 `409`；省略时按无条件更新处理。
 
-版本响应字段：`ruleId`、`version`、`currentVersion`（规则当前最新版本号）、`name`、`scope`、`tokens`、`description`、`createdAt`。`GET /api/rules/{id}/versions` 返回版本数组（按版本倒序），`GET /api/rules/{id}/versions/{version}` 返回单个版本快照；规则归档后版本接口仍可读取。版本快照使用保存时的可读表达式，历史配置变更不会改变已保存版本的描述。
+版本响应字段：`ruleId`、`version`、`currentVersion`（规则当前最新版本号）、`name`、`scope`、`tokens`、`expression`、`description`、`createdAt`。`GET /api/rules/{id}/versions` 返回版本数组（按版本倒序），`GET /api/rules/{id}/versions/{version}` 返回单个版本快照；规则归档后版本接口仍可读取。版本快照使用保存时的可读表达式，历史配置变更不会改变已保存版本的描述。
 
 预览请求体包含 `scope` 与 `tokens`；缺少或未知作用域返回 `400`。
 
@@ -177,13 +177,14 @@ Vite 开发服务器监听 `http://127.0.0.1:5173`，并将 `/api` 代理到 `ht
 ```json
 {
   "error": "条件“标签”不支持 大于",
-  "tokenIndex": 1
+  "tokenIndex": 1,
+  "location": { "path": [0], "field": "operator" }
 }
 ```
 
-`tokenIndex` 仅在错误定位到具体 Token 时出现，从 0 开始；前端据此高亮对应规则项。
+`tokenIndex` 仅在错误定位到具体 Token 时出现，从 0 开始；`location` 由引擎表达式结构定位，`path` 为从根到表达式项的索引路径，`field` 为 `condition`、`operator` 或 `value`，前端据此高亮对应规则项字段。
 
-`GET /api/meta` 返回 `scopes`、`components` 与 `codeLimit`。`scopes` 每项对应一个作用域，包含 `value`、`configList`、`connectors` 与 `dataFields`；`connectors` 提供连接符与括号选项，`configList` 为条件列表，每项包含 `value`、`label` 与 `chain`；`chain[0]` 为操作符选项，`chain[1]` 为右值控件类型、枚举选项与单位描述；`dataFields` 为该作用域的匹配数据字段，每项包含 `key`（条件的 `contextKey`）、`label`、`component`、`unit` 与 `options`。`components` 为元数据页面可选的控件定义，每项包含 `value`、`label`、`operators`、`defaultOperators`、`requiresOptions` 与 `supportsUnit`；`operators` 每项包含编码 `value`、配置符号 `symbol`、中文名称 `label` 与多值语义 `multipleValues`；`defaultOperators` 为默认选择的操作符符号列表；`codeLimit` 为条件码上限，条件码取值范围为 `[0, codeLimit)`。这些内容在未配置时同样返回。
+`GET /api/meta` 返回 `scopes`、`components` 与 `codeLimit`。`scopes` 每项对应一个作用域，包含 `value`、`configList`、`connectors` 与 `dataFields`；`connectors` 提供连接符与括号选项，`configList` 为条件列表，每项包含 `value`、`label`、`contextKey`、`aggregate`、`aggregateLabel` 与 `chain`；`chain[0]` 为操作符选项，`chain[1]` 为右值控件类型、枚举选项与单位描述；`dataFields` 为该作用域的匹配数据字段，每项包含 `key`（条件的 `contextKey`）、`label`、`component`、`unit` 与 `options`。`components` 为元数据页面可选的控件定义，每项包含 `value`、`label`、`operators`、`defaultOperators`、`aggregates`、`requiresOptions`、`supportsUnit` 与 `supportsSources`；`operators` 每项包含编码 `value`、配置符号 `symbol`、中文名称 `label` 与多值语义 `multipleValues`；`aggregates` 每项包含 `value` 与中文名称 `label`；`defaultOperators` 为默认选择的操作符符号列表；`codeLimit` 为条件码上限，条件码取值范围为 `[0, codeLimit)`。这些内容在未配置时同样返回。
 
 `GET /api/config` 返回数据库中的规则集 JSON 数组，数据库尚未配置时返回 `404`。`PUT /api/config` 直接接收规则集 JSON 数组，经严格解析与构建校验后写入数据库并替换运行配置；语法错误或非法配置返回 `400`，请求体超过 1 MiB 返回 `413`。配置校验失败时响应体包含 `error` 与 `issues`，`issues` 每项包含 `scopeIndex`、`conditionIndex`（作用域级问题为 `-1`）、`field` 与 `message`。
 

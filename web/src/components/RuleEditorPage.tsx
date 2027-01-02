@@ -13,14 +13,14 @@ import {
   emptyComparison,
   findScopeMeta,
   formatTokenError,
-  fromTokens,
+  fromExpression,
   hasValueFormatError,
   isComplete,
-  locateTokenError,
+  locateExpressionError,
   toTokens,
   type RuleItem,
 } from '../ruleModel'
-import type { MetaResponse, RulePayload, RuleRecord } from '../types'
+import type { ExpressionLocation, MetaResponse, RulePayload, RuleRecord } from '../types'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ExpressionFlow } from './ExpressionFlow'
 import { GroupEditor } from './GroupEditor'
@@ -39,6 +39,7 @@ interface Props {
 interface PreviewError {
   message: string
   tokenIndex?: number
+  location?: ExpressionLocation
 }
 
 function snapshotOf(name: string, items: RuleItem[], scope: string): string {
@@ -74,8 +75,8 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
     fetchRule(ruleId)
       .then((rule) => {
         if (!active) return
-        const parsed = fromTokens(rule.tokens)
-        if (!parsed || parsed.length === 0) {
+        const parsed = fromExpression(rule.expression ?? [])
+        if (parsed.length === 0) {
           setLoadError('规则结构无法解析，无法进入编辑')
           setLoading(false)
           return
@@ -125,6 +126,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
           setPreviewError({
             message: errorMessage(error),
             tokenIndex: error instanceof ApiError ? error.tokenIndex : undefined,
+            location: error instanceof ApiError ? error.location : undefined,
           })
         })
         .finally(() => {
@@ -138,7 +140,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
   }, [scope, activeMeta, items, complete, localInvalid])
 
   const expression = buildExpression(activeMeta, items, previewError?.tokenIndex)
-  const errorLocation = locateTokenError(items, previewError?.tokenIndex)
+  const errorLocation = locateExpressionError(items, previewError?.location)
   const checking = !localInvalid && (previewing || (complete && !preview && !previewError))
   const status = previewError || localInvalid ? 'error' : checking ? 'checking' : preview ? 'ok' : complete ? 'checking' : 'wait'
   const statusLabel = previewError || localInvalid ? '需修正' : checking ? '校验中' : preview ? '校验通过' : '待完善'
@@ -210,7 +212,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
     } catch (error: unknown) {
       if (error instanceof ApiError && error.status === 400) {
         setPreview('')
-        setPreviewError({ message: error.message, tokenIndex: error.tokenIndex })
+        setPreviewError({ message: error.message, tokenIndex: error.tokenIndex, location: error.location })
       } else {
         setFormError(errorMessage(error))
       }

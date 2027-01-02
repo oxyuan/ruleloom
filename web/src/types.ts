@@ -30,6 +30,8 @@ export interface MetaConfig {
   value: string
   label: string
   contextKey?: string
+  aggregate?: string
+  aggregateLabel?: string
   chain: MetaItem[]
 }
 
@@ -54,13 +56,20 @@ export interface MetaPage {
   dataFields?: MatchField[]
 }
 
+export interface MetaAggregate {
+  value: string
+  label: string
+}
+
 export interface MetaComponent {
   value: ComponentKind
   label: string
   operators: MetaOperator[]
   defaultOperators: string[]
+  aggregates: MetaAggregate[]
   requiresOptions: boolean
   supportsUnit: boolean
+  supportsSources: boolean
 }
 
 export interface MetaResponse {
@@ -83,6 +92,7 @@ export interface RuleRecord {
   scope: string
   version: number
   tokens: Token[]
+  expression: RuleExpression[]
   description: string
   createdAt: string
   updatedAt: string
@@ -103,12 +113,29 @@ export interface RuleConditionConfig {
   options?: Option[]
   unit?: string
   contextKey?: string
+  aggregate?: string
   sources?: string[]
 }
 
 export interface RuleScopeConfig {
   scope: string
   conditions: RuleConditionConfig[]
+}
+
+export type RuleExpressionKind = 'comparison' | 'group'
+
+export interface RuleExpression {
+  kind: RuleExpressionKind
+  connector: string
+  condition?: string
+  operator?: string
+  value?: string
+  items?: RuleExpression[]
+}
+
+export interface ExpressionLocation {
+  path: number[]
+  field?: string
 }
 
 export interface RuleVersionRecord {
@@ -118,6 +145,7 @@ export interface RuleVersionRecord {
   name: string
   scope: string
   tokens: Token[]
+  expression: RuleExpression[]
   description: string
   createdAt: string
 }

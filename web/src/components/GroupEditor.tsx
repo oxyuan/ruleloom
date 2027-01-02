@@ -1,6 +1,7 @@
 import { Fragment } from 'react'
 import type { MetaItem, MetaPage } from '../types'
 import {
+  displayConfigLabel,
   emptyComparison,
   emptyGroup,
   findConfig,
@@ -179,7 +180,7 @@ export function GroupEditor({
                       <option value="">请选择条件</option>
                       {meta.configList.map((config) => (
                         <option key={config.value} value={config.value}>
-                          {config.label}
+                          {displayConfigLabel(config)}
                         </option>
                       ))}
                     </select>

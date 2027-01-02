@@ -3,7 +3,7 @@ module github.com/oxyuan/ruleloom
 go 1.27
 
 require (
-	github.com/oxyuan/ruleforge v0.1.1-0.20270102073456-d83c46ff40fe
+	github.com/oxyuan/ruleforge v0.1.1-0.20270102080047-b324404be294
 	modernc.org/sqlite v1.34.5
 )
 

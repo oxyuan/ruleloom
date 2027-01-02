@@ -9,11 +9,13 @@ import (
 	"strconv"
 
 	"github.com/oxyuan/ruleforge/engine"
+	"github.com/oxyuan/ruleforge/rule"
 )
 
 type errorResponse struct {
-	Error      string `json:"error"`
-	TokenIndex *int   `json:"tokenIndex,omitempty"`
+	Error      string                   `json:"error"`
+	TokenIndex *int                     `json:"tokenIndex,omitempty"`
+	Location   *rule.ExpressionLocation `json:"location,omitempty"`
 }
 
 func (s *Server) internalError(w http.ResponseWriter, err error) {
@@ -50,13 +52,18 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
-func writeRuleError(w http.ResponseWriter, err error) {
+func writeRuleError(w http.ResponseWriter, err error, tokens []rule.Token) {
 	var validation *engine.ValidationError
 	if errors.As(err, &validation) {
 		body := errorResponse{Error: validation.Message}
 		if validation.TokenIndex >= 0 {
 			index := validation.TokenIndex
 			body.TokenIndex = &index
+			if expressions, parseErr := rule.ParseExpression(tokens); parseErr == nil {
+				if location, ok := rule.LocateToken(expressions, validation.TokenIndex); ok {
+					body.Location = &location
+				}
+			}
 		}
 		writeJSON(w, http.StatusBadRequest, body)
 		return

@@ -1,4 +1,15 @@
-import type { Connector, MetaConfig, MetaItem, MetaPage, MetaResponse, Option, Token, TokenKind } from './types'
+import type {
+  Connector,
+  ExpressionLocation,
+  MetaConfig,
+  MetaItem,
+  MetaPage,
+  MetaResponse,
+  Option,
+  RuleExpression,
+  Token,
+  TokenKind,
+} from './types'
 
 export function findScopeMeta(meta: MetaResponse | null | undefined, scope: string): MetaPage | null {
   return meta?.scopes.find((item) => item.value === scope) ?? null
@@ -69,85 +80,34 @@ export function toTokens(items: RuleItem[]): Token[] {
   return tokens
 }
 
-interface ParseResult {
-  items: RuleItem[]
-  next: number
-}
-
-function parseSequence(tokens: Token[], start: number, nested: boolean): ParseResult | null {
-  const items: RuleItem[] = []
-  let index = start
-  let pendingConnector = '1'
-  while (true) {
-    if (index >= tokens.length) {
-      if (nested || items.length === 0) return null
-      return { items, next: index }
-    }
-    const token = tokens[index]
-    if (nested && token.kind === 'operator' && token.value === '4') {
-      if (items.length === 0) return null
-      return { items, next: index }
-    }
-    let item: RuleItem
-    if (token.kind === 'condition') {
-      const operator = tokens[index + 1]
-      const value = tokens[index + 2]
-      if (!operator || !value || operator.kind !== 'operator' || value.kind !== 'value') return null
-      if (operator.value === '1' || operator.value === '2' || operator.value === '3' || operator.value === '4') {
-        return null
-      }
-      item = {
+export function fromExpression(expressions: RuleExpression[]): RuleItem[] {
+  return expressions.map((expression) => {
+    if (expression.kind === 'group') {
+      return {
         id: newId(),
-        connector: items.length === 0 ? '1' : pendingConnector,
-        kind: 'comparison',
-        condition: token.value,
-        operator: operator.value,
-        value: value.value,
-      }
-      index += 3
-    } else if (token.kind === 'operator' && token.value === '3') {
-      const inner = parseSequence(tokens, index + 1, true)
-      if (!inner) return null
-      const close = tokens[inner.next]
-      if (!close || close.kind !== 'operator' || close.value !== '4') return null
-      item = {
-        id: newId(),
-        connector: items.length === 0 ? '1' : pendingConnector,
+        connector: expression.connector === '2' ? '2' : '1',
         kind: 'group',
-        items: inner.items,
+        items: fromExpression(expression.items ?? []),
       }
-      index = inner.next + 1
-    } else {
-      return null
     }
-    items.push(item)
-    if (index >= tokens.length) {
-      if (nested) return null
-      return { items, next: index }
+    return {
+      id: newId(),
+      connector: expression.connector === '2' ? '2' : '1',
+      kind: 'comparison',
+      condition: expression.condition ?? '',
+      operator: expression.operator ?? '',
+      value: expression.value ?? '',
     }
-    const next = tokens[index]
-    if (next.kind === 'operator' && (next.value === '1' || next.value === '2')) {
-      pendingConnector = next.value
-      index += 1
-      if (index >= tokens.length) return null
-      continue
-    }
-    if (nested && next.kind === 'operator' && next.value === '4') {
-      return { items, next: index }
-    }
-    return null
-  }
-}
-
-export function fromTokens(tokens: Token[]): RuleItem[] | null {
-  if (tokens.length === 0) return []
-  const result = parseSequence(tokens, 0, false)
-  if (!result || result.next !== tokens.length || result.items.length === 0) return null
-  return result.items
+  })
 }
 
 export function findConfig(meta: MetaPage | null, code: string): MetaConfig | undefined {
   return meta?.configList.find((config) => config.value === code)
+}
+
+export function displayConfigLabel(config: MetaConfig | undefined): string {
+  if (!config) return ''
+  return config.aggregateLabel ? `${config.label}（${config.aggregateLabel}）` : config.label
 }
 
 export function operatorItem(config: MetaConfig | undefined): MetaItem | undefined {
@@ -205,54 +165,23 @@ export interface ErrorLocation {
   field?: 'condition' | 'operator' | 'value'
 }
 
-export function locateTokenError(items: RuleItem[], tokenIndex?: number): ErrorLocation | null {
-  if (tokenIndex === undefined || tokenIndex < 0) return null
-  let offset = 0
-  let found: ErrorLocation | null = null
-
-  function walk(list: RuleItem[]) {
-    for (let index = 0; index < list.length && !found; index += 1) {
-      const item = list[index]
-      if (index > 0) {
-        if (offset === tokenIndex) {
-          found = { itemId: item.id }
-          return
-        }
-        offset += 1
-      }
-      if (item.kind === 'comparison') {
-        if (offset === tokenIndex) {
-          found = { itemId: item.id, field: 'condition' }
-          return
-        }
-        if (offset + 1 === tokenIndex) {
-          found = { itemId: item.id, field: 'operator' }
-          return
-        }
-        if (offset + 2 === tokenIndex) {
-          found = { itemId: item.id, field: 'value' }
-          return
-        }
-        offset += 3
-        continue
-      }
-      if (offset === tokenIndex) {
-        found = { itemId: item.id }
-        return
-      }
-      offset += 1
-      walk(item.items)
-      if (found) return
-      if (offset === tokenIndex) {
-        found = { itemId: item.id }
-        return
-      }
-      offset += 1
+export function locateExpressionError(items: RuleItem[], location?: ExpressionLocation): ErrorLocation | null {
+  if (!location || !Array.isArray(location.path) || location.path.length === 0) return null
+  let list = items
+  let current: RuleItem | undefined
+  for (const index of location.path) {
+    current = list[index]
+    if (!current) return null
+    if (current.kind === 'group') {
+      list = current.items
     }
   }
-
-  walk(items)
-  return found
+  if (!current) return null
+  const field =
+    location.field === 'condition' || location.field === 'operator' || location.field === 'value'
+      ? location.field
+      : undefined
+  return { itemId: current.id, field }
 }
 
 export type ExpressionKind = TokenKind | 'connector' | 'paren'
@@ -342,7 +271,7 @@ export function buildExpression(
       expression.push({
         key: `${item.id}-condition`,
         kind: 'condition',
-        text: config?.label ?? (item.condition ? `条件 ${item.condition}` : '选择条件'),
+        text: config ? displayConfigLabel(config) : item.condition ? `条件 ${item.condition}` : '选择条件',
         state: stateAt(offset, item.condition === ''),
       })
       const operator = operatorOptions(config).find((option) => option.value === item.operator)
