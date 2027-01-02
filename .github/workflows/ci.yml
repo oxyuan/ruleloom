@@ -25,7 +25,8 @@ jobs:
           go-version-file: go.mod
       - name: Test against latest ruleforge main
         run: |
-          go get github.com/oxyuan/ruleforge@main
+          sha=$(git ls-remote https://github.com/oxyuan/ruleforge.git refs/heads/main | cut -f1)
+          go get "github.com/oxyuan/ruleforge@${sha}"
           go test ./...
 
   frontend:
