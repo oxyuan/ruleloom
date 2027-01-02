@@ -524,6 +524,7 @@ function ConditionEditor({
           <select
             aria-label={`${labelPrefix} 聚合`}
             aria-invalid={aggregateError ? true : undefined}
+            disabled={aggregateOptions.length === 0}
             value={condition.aggregate}
             onChange={(event) => onChange({ ...condition, aggregate: event.target.value })}
           >
@@ -534,6 +535,7 @@ function ConditionEditor({
               </option>
             ))}
           </select>
+          {aggregateOptions.length === 0 && <span className="field-hint">当前控件不支持聚合</span>}
           {aggregateError && <span className="field-error">{aggregateError}</span>}
         </label>
 

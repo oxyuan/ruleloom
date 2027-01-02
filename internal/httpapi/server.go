@@ -75,15 +75,23 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clean := path.Clean("/" + r.URL.Path)
+	if clean == "/index.html" {
+		serveIndex(w, r, filepath.Join(s.staticDir, "index.html"))
+		return
+	}
 	target := filepath.Join(s.staticDir, filepath.FromSlash(strings.TrimPrefix(clean, "/")))
 	if info, err := os.Stat(target); err == nil && !info.IsDir() {
 		http.ServeFile(w, r, target)
 		return
 	}
-	index := filepath.Join(s.staticDir, "index.html")
+	serveIndex(w, r, filepath.Join(s.staticDir, "index.html"))
+}
+
+func serveIndex(w http.ResponseWriter, r *http.Request, index string) {
 	if _, err := os.Stat(index); err != nil {
 		http.NotFound(w, r)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeFile(w, r, index)
 }

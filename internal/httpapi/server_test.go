@@ -26,6 +26,14 @@ func TestStaticServing(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(string(raw), "ruleloom-shell") {
 		t.Fatalf("首页响应不正确: %d %s", status, raw)
 	}
+	resp, err := http.Get(server.URL + "/")
+	if err != nil {
+		t.Fatalf("请求首页失败: %v", err)
+	}
+	resp.Body.Close()
+	if resp.Header.Get("Cache-Control") != "no-cache" {
+		t.Fatalf("首页应禁用缓存: %q", resp.Header.Get("Cache-Control"))
+	}
 	status, raw = doJSON(t, http.MethodGet, server.URL+"/rules/42", nil)
 	if status != http.StatusOK || !strings.Contains(string(raw), "ruleloom-shell") {
 		t.Fatalf("前端路由回退不正确: %d %s", status, raw)

@@ -615,6 +615,11 @@ input.title-input:focus {
   font-size: 12.5px;
 }
 
+.field-hint {
+  color: var(--faint);
+  font-size: 12.5px;
+}
+
 .preview-surface {
   display: flex;
   flex-direction: column;
