@@ -260,7 +260,7 @@ export function RuleEditorPage({ meta, ruleId, onSaved, onBack, onDirtyChange }:
         </div>
         <p className="form-error" role="alert">
           <AlertCircleIcon size={15} />
-          {scope ? `作用域「${scope}」不在当前规则配置中` : '规则配置中没有可用作用域'}
+          {scope ? `作用域「${scope}」不在当前规则元数据中` : '规则元数据中没有可用作用域'}
         </p>
       </div>
     )

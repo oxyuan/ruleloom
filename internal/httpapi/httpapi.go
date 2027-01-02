@@ -89,8 +89,52 @@ type scopeMetaResponse struct {
 	DataFields []meta.Field     `json:"dataFields"`
 }
 
+type metaOperatorOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
+type metaComponentOption struct {
+	Value     string               `json:"value"`
+	Label     string               `json:"label"`
+	Operators []metaOperatorOption `json:"operators"`
+}
+
 type metaResponse struct {
-	Scopes []scopeMetaResponse `json:"scopes"`
+	Scopes     []scopeMetaResponse   `json:"scopes"`
+	Components []metaComponentOption `json:"components"`
+}
+
+var comparisonOperators = []rule.Operator{
+	rule.OpEqual,
+	rule.OpNotEqual,
+	rule.OpIn,
+	rule.OpNotIn,
+	rule.OpGreaterThan,
+	rule.OpGreaterThanOrEqual,
+	rule.OpLessThan,
+	rule.OpLessThanOrEqual,
+}
+
+func operatorOptions(operators []rule.Operator) []metaOperatorOption {
+	options := make([]metaOperatorOption, 0, len(operators))
+	for _, operator := range operators {
+		options = append(options, metaOperatorOption{Value: operator.Symbol(), Label: operator.Label()})
+	}
+	return options
+}
+
+func configComponents() []metaComponentOption {
+	all := operatorOptions(comparisonOperators)
+	return []metaComponentOption{
+		{Value: string(rule.ComponentSelect), Label: rule.ComponentSelect.Label(), Operators: all},
+		{Value: string(rule.ComponentInput), Label: rule.ComponentInput.Label(), Operators: all},
+		{
+			Value:     string(rule.ComponentDatePicker),
+			Label:     rule.ComponentDatePicker.Label(),
+			Operators: operatorOptions(rule.OrderingOperators()),
+		},
+	}
 }
 
 type matchRequest struct {
@@ -164,7 +208,7 @@ func emptyConfigState() *configState {
 	return &configState{
 		scopes:      []scopeState{},
 		scopeIndex:  map[string]int{},
-		metaPayload: metaResponse{Scopes: []scopeMetaResponse{}},
+		metaPayload: metaResponse{Scopes: []scopeMetaResponse{}, Components: configComponents()},
 	}
 }
 
@@ -198,7 +242,7 @@ func buildConfigState(loaded *config.Catalog) (*configState, error) {
 			DataFields: page.Fields,
 		})
 	}
-	state.metaPayload = metaResponse{Scopes: scopeMetas}
+	state.metaPayload = metaResponse{Scopes: scopeMetas, Components: configComponents()}
 	return state, nil
 }
 

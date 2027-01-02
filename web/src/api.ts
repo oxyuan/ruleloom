@@ -5,6 +5,7 @@ import type {
   PreviewResult,
   RulePayload,
   RuleRecord,
+  RuleScopeConfig,
   RuleVersionRecord,
   Token,
 } from './types'
@@ -56,14 +57,14 @@ export function fetchMeta(): Promise<MetaResponse> {
   return request<MetaResponse>('/api/meta')
 }
 
-export function fetchConfig(): Promise<unknown> {
-  return request<unknown>('/api/config')
+export function fetchConfig(): Promise<RuleScopeConfig[]> {
+  return request<RuleScopeConfig[]>('/api/config')
 }
 
-export function saveConfig(raw: string): Promise<unknown> {
-  return request<unknown>('/api/config', {
+export function saveConfig(config: RuleScopeConfig[]): Promise<RuleScopeConfig[]> {
+  return request<RuleScopeConfig[]>('/api/config', {
     method: 'PUT',
-    body: raw,
+    body: JSON.stringify(config),
   })
 }
 

@@ -76,7 +76,7 @@ export function MatchCreatePage({
       return
     }
     if (!scopeMeta) {
-      setFormError(`规则作用域「${selectedRule.scope}」不在当前规则配置中`)
+      setFormError(`规则作用域「${selectedRule.scope}」不在当前规则元数据中`)
       return
     }
     const data: MatchData = {}

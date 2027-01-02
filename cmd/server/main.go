@@ -51,9 +51,9 @@ func main() {
 			log.Printf("服务关闭失败: %v", err)
 		}
 	}()
-	configLabel := "规则配置已加载"
+	configLabel := "规则元数据已加载"
 	if _, err := st.GetConfig(context.Background()); errors.Is(err, store.ErrConfigMissing) {
-		configLabel = "规则配置未设置，请在规则配置页导入 ruleset.json"
+		configLabel = "规则元数据未设置，请在元数据页面配置作用域与条件"
 	} else if err != nil {
 		log.Fatalf("读取规则配置失败: %v", err)
 	}

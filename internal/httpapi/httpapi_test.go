@@ -243,10 +243,30 @@ func TestMetaEndpoint(t *testing.T) {
 		t.Fatalf("读取元数据失败: %d %s", status, raw)
 	}
 	response := decode[struct {
-		Scopes []scopeMetaResponse `json:"scopes"`
+		Scopes     []scopeMetaResponse `json:"scopes"`
+		Components []struct {
+			Value     string `json:"value"`
+			Label     string `json:"label"`
+			Operators []struct {
+				Value string `json:"value"`
+				Label string `json:"label"`
+			} `json:"operators"`
+		} `json:"components"`
 	}](t, raw)
 	if len(response.Scopes) != 2 || response.Scopes[0].Value != "order" || response.Scopes[1].Value != "invoice" {
 		t.Fatalf("作用域元数据不正确: %+v", response.Scopes)
+	}
+	if len(response.Components) != 3 {
+		t.Fatalf("控件配置数量不正确: %+v", response.Components)
+	}
+	if response.Components[0].Value != "select" || response.Components[0].Label != "下拉选择器" ||
+		len(response.Components[0].Operators) != 8 || response.Components[0].Operators[1].Value != "≠" ||
+		response.Components[0].Operators[1].Label != "不等于" {
+		t.Fatalf("下拉选择器操作符配置不正确: %+v", response.Components[0])
+	}
+	if response.Components[2].Value != "datepicker" || len(response.Components[2].Operators) != 4 ||
+		response.Components[2].Operators[0].Value != ">" {
+		t.Fatalf("日期选择器操作符配置不正确: %+v", response.Components[2])
 	}
 	order := response.Scopes[0]
 	if len(order.Connectors) != 4 {
@@ -455,10 +475,16 @@ func TestUnconfiguredServerAllowsConfigImport(t *testing.T) {
 		t.Fatalf("未配置时读取元数据失败: %d %s", status, raw)
 	}
 	emptyMeta := decode[struct {
-		Scopes []scopeMetaResponse `json:"scopes"`
+		Scopes     []scopeMetaResponse `json:"scopes"`
+		Components []struct {
+			Value string `json:"value"`
+		} `json:"components"`
 	}](t, raw)
 	if emptyMeta.Scopes == nil || len(emptyMeta.Scopes) != 0 {
 		t.Fatalf("未配置时作用域应为空数组: %+v", emptyMeta.Scopes)
+	}
+	if len(emptyMeta.Components) != 3 || emptyMeta.Components[0].Value != "select" {
+		t.Fatalf("未配置时仍应返回控件配置: %+v", emptyMeta.Components)
 	}
 
 	status, raw = doJSON(t, http.MethodGet, server.URL+"/api/config", nil)

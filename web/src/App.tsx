@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { deleteRule, errorMessage, fetchMatches, fetchMeta, fetchRules } from './api'
-import { ConfigPage } from './components/ConfigPage'
+import { MetaPage } from './components/MetaPage'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { MatchCreatePage } from './components/MatchCreatePage'
 import { MatchDetailPage } from './components/MatchDetailPage'
@@ -17,7 +17,7 @@ type Route =
   | { name: 'matches' }
   | { name: 'matchCreate' }
   | { name: 'matchDetail'; id: number }
-  | { name: 'config' }
+  | { name: 'meta' }
   | { name: 'notfound' }
 
 function parseRoute(pathname: string): Route {
@@ -26,7 +26,7 @@ function parseRoute(pathname: string): Route {
   if (path === '/new') return { name: 'create' }
   if (path === '/matches') return { name: 'matches' }
   if (path === '/matches/new') return { name: 'matchCreate' }
-  if (path === '/config') return { name: 'config' }
+  if (path === '/meta') return { name: 'meta' }
   const match = /^\/rules\/(\d+)\/edit$/.exec(path)
   if (match) {
     const id = Number(match[1])
@@ -182,7 +182,7 @@ export function App() {
   }
 
   function handleConfigSaved() {
-    setNotice('规则配置已保存')
+    setNotice('规则元数据已保存')
     loadMeta()
     loadRules()
   }
@@ -254,15 +254,15 @@ export function App() {
               匹配记录
             </a>
             <a
-              href="/config"
-              className={route.name === 'config' ? 'active' : ''}
+              href="/meta"
+              className={route.name === 'meta' ? 'active' : ''}
               onClick={(event) => {
                 if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
                 event.preventDefault()
-                requestNavigate('/config')
+                requestNavigate('/meta')
               }}
             >
-              规则配置
+              元数据
             </a>
           </nav>
         </div>
@@ -369,7 +369,19 @@ export function App() {
             onBack={() => navigate('/matches')}
           />
         )}
-        {route.name === 'config' && <ConfigPage onSaved={handleConfigSaved} />}
+        {route.name === 'meta' &&
+          (meta ? (
+            <MetaPage
+              key="meta"
+              meta={meta}
+              onSaved={handleConfigSaved}
+              onDirtyChange={setEditorDirty}
+            />
+          ) : (
+            <p className="editor-loading">
+              {metaError ? '规则元数据不可用，无法编辑。' : '正在加载规则元数据…'}
+            </p>
+          ))}
         {route.name === 'notfound' && (
           <div className="notfound">
             <h2>页面不存在</h2>
@@ -397,8 +409,8 @@ export function App() {
       {pendingPath && (
         <ConfirmDialog
           title="放弃未保存的修改？"
-          description="当前规则尚未保存，离开编辑页后修改将丢失。"
-          confirmLabel="离开编辑页"
+          description="当前页面存在未保存的修改，离开后修改将丢失。"
+          confirmLabel="离开页面"
           cancelLabel="继续编辑"
           danger
           onConfirm={confirmPendingPath}

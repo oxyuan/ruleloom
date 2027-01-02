@@ -53,8 +53,20 @@ export interface MetaPage {
   dataFields?: MatchField[]
 }
 
+export interface MetaOperatorOption {
+  value: string
+  label: string
+}
+
+export interface MetaComponent {
+  value: ComponentKind
+  label: string
+  operators: MetaOperatorOption[]
+}
+
 export interface MetaResponse {
   scopes: MetaPage[]
+  components: MetaComponent[]
 }
 
 export interface RuleRecord {
@@ -73,6 +85,22 @@ export interface RulePayload {
   scope: string
   tokens: Token[]
   version?: number
+}
+
+export interface RuleConditionConfig {
+  code: number
+  label: string
+  component: ComponentKind
+  operators: string[]
+  options?: Option[]
+  unit?: string
+  contextKey?: string
+  sources?: string[]
+}
+
+export interface RuleScopeConfig {
+  scope: string
+  conditions: RuleConditionConfig[]
 }
 
 export interface RuleVersionRecord {
