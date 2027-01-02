@@ -1,4 +1,5 @@
 import type {
+  ConfigIssue,
   MatchPayload,
   MatchRecord,
   MetaResponse,
@@ -13,18 +14,21 @@ import type {
 export class ApiError extends Error {
   status: number
   tokenIndex?: number
+  issues?: ConfigIssue[]
 
-  constructor(message: string, status: number, tokenIndex?: number) {
+  constructor(message: string, status: number, tokenIndex?: number, issues?: ConfigIssue[]) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.tokenIndex = tokenIndex
+    this.issues = issues
   }
 }
 
 interface ErrorBody {
   error?: string
   tokenIndex?: number
+  issues?: ConfigIssue[]
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -48,7 +52,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const body = (data ?? {}) as ErrorBody
     const tokenIndex = typeof body.tokenIndex === 'number' ? body.tokenIndex : undefined
-    throw new ApiError(body.error ?? `请求失败（HTTP ${response.status}）`, response.status, tokenIndex)
+    const issues = Array.isArray(body.issues) ? body.issues : undefined
+    throw new ApiError(body.error ?? `请求失败（HTTP ${response.status}）`, response.status, tokenIndex, issues)
   }
   return data as T
 }

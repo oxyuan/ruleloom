@@ -11,6 +11,7 @@ import {
   nextConditionCode,
   scopeConditionsKey,
   scopeNameKey,
+  serverIssueErrors,
   snapshotOf,
   toConfigPayload,
   toScopeDrafts,
@@ -21,6 +22,7 @@ import {
 } from '../ruleConfigModel'
 import type {
   ComponentKind,
+  ConfigIssue,
   MetaComponent,
   MetaResponse,
   RuleScopeConfig,
@@ -44,6 +46,7 @@ function moveAt<T>(items: T[], index: number, delta: number): T[] {
 
 export function MetaPage({ meta, onSaved, onDirtyChange }: Props) {
   const components = meta.components
+  const codeLimit = meta.codeLimit
   const componentsRef = useRef(components)
   componentsRef.current = components
   const [configured, setConfigured] = useState(true)
@@ -54,6 +57,7 @@ export function MetaPage({ meta, onSaved, onDirtyChange }: Props) {
   const [saving, setSaving] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [formError, setFormError] = useState('')
+  const [serverIssues, setServerIssues] = useState<ConfigIssue[]>([])
 
   const load = useCallback(() => {
     setLoading(true)
@@ -67,6 +71,7 @@ export function MetaPage({ meta, onSaved, onDirtyChange }: Props) {
         setConfigured(true)
         setSubmitted(false)
         setFormError('')
+        setServerIssues([])
       })
       .catch((error: unknown) => {
         if (error instanceof ApiError && error.status === 404) {
@@ -76,6 +81,7 @@ export function MetaPage({ meta, onSaved, onDirtyChange }: Props) {
           setConfigured(false)
           setSubmitted(false)
           setFormError('')
+          setServerIssues([])
           return
         }
         setLoadError(errorMessage(error))
@@ -87,7 +93,10 @@ export function MetaPage({ meta, onSaved, onDirtyChange }: Props) {
     load()
   }, [load])
 
-  const errors = useMemo<ConfigErrors>(() => validateConfig(scopes, components), [scopes, components])
+  const errors = useMemo<ConfigErrors>(
+    () => ({ ...validateConfig(scopes, components, codeLimit), ...serverIssueErrors(scopes, serverIssues) }),
+    [scopes, components, codeLimit, serverIssues],
+  )
   const dirty = !loading && !loadError && snapshotOf(scopes) !== baseline
 
   useEffect(() => {
@@ -98,6 +107,7 @@ export function MetaPage({ meta, onSaved, onDirtyChange }: Props) {
 
   function change(next: ScopeDraft[]) {
     setScopes(next)
+    setServerIssues([])
     setFormError('')
   }
 
@@ -127,7 +137,7 @@ export function MetaPage({ meta, onSaved, onDirtyChange }: Props) {
   function addCondition(scopeId: string) {
     updateScope(scopeId, (scope) => ({
       ...scope,
-      conditions: [...scope.conditions, emptyConditionDraft(components, nextConditionCode(scope.conditions))],
+      conditions: [...scope.conditions, emptyConditionDraft(components, nextConditionCode(scope.conditions, codeLimit))],
     }))
   }
 
@@ -153,8 +163,9 @@ export function MetaPage({ meta, onSaved, onDirtyChange }: Props) {
     event.preventDefault()
     if (saving || !dirty) return
     setSubmitted(true)
+    setServerIssues([])
     setFormError('')
-    if (Object.keys(validateConfig(scopes, components)).length > 0) {
+    if (Object.keys(validateConfig(scopes, components, codeLimit)).length > 0) {
       setFormError('请先修正配置中的错误')
       return
     }
@@ -166,9 +177,16 @@ export function MetaPage({ meta, onSaved, onDirtyChange }: Props) {
       setBaseline(snapshotOf(normalized))
       setConfigured(true)
       setSubmitted(false)
+      setServerIssues([])
       onSaved()
     } catch (error: unknown) {
-      setFormError(errorMessage(error))
+      if (error instanceof ApiError && error.issues && error.issues.length > 0) {
+        setServerIssues(error.issues)
+        setSubmitted(true)
+        setFormError(error.message)
+      } else {
+        setFormError(errorMessage(error))
+      }
     } finally {
       setSaving(false)
     }
@@ -291,6 +309,7 @@ export function MetaPage({ meta, onSaved, onDirtyChange }: Props) {
                       index={conditionIndex}
                       total={scope.conditions.length}
                       components={components}
+                      codeLimit={codeLimit}
                       errors={errors}
                       showErrors={submitted}
                       onChange={(next) => updateCondition(scope.id, condition.id, next)}
@@ -328,6 +347,7 @@ interface ConditionEditorProps {
   index: number
   total: number
   components: MetaComponent[]
+  codeLimit: number
   errors: ConfigErrors
   showErrors: boolean
   onChange: (next: ConditionDraft) => void
@@ -340,6 +360,7 @@ function ConditionEditor({
   index,
   total,
   components,
+  codeLimit,
   errors,
   showErrors,
   onChange,
@@ -350,20 +371,32 @@ function ConditionEditor({
   const labelPrefix = `条件 ${position}`
   const codeError = showErrors ? errors[conditionFieldKey(condition.id, 'code')] : undefined
   const labelError = showErrors ? errors[conditionFieldKey(condition.id, 'label')] : undefined
+  const componentError = showErrors ? errors[conditionFieldKey(condition.id, 'component')] : undefined
+  const contextKeyError = showErrors ? errors[conditionFieldKey(condition.id, 'contextKey')] : undefined
   const operatorsError = showErrors ? errors[conditionFieldKey(condition.id, 'operators')] : undefined
   const optionsError = showErrors ? errors[conditionFieldKey(condition.id, 'options')] : undefined
+  const unitError = showErrors ? errors[conditionFieldKey(condition.id, 'unit')] : undefined
   const operatorOptions = componentOptions(components, condition.component)
-  const allowedOperatorValues = operatorOptions.map((operator) => operator.value)
+  const allowedOperatorValues = operatorOptions.map((operator) => operator.symbol)
+  const activeComponent = components.find((item) => item.value === condition.component)
+  const showsOptions = activeComponent?.requiresOptions ?? condition.component === 'select'
+  const showsUnit = activeComponent?.supportsUnit ?? condition.component !== 'select'
 
   function changeComponent(next: ComponentKind) {
-    const allowed = componentOptions(components, next).map((operator) => operator.value)
+    const nextComponent = components.find((item) => item.value === next)
+    const allowed = componentOptions(components, next).map((operator) => operator.symbol)
     const kept = condition.operators.filter((operator) => allowed.includes(operator))
     onChange({
       ...condition,
       component: next,
       operators: kept.length > 0 ? kept : defaultOperators(components, next),
-      options: next === 'select' ? (condition.options.length > 0 ? condition.options : [emptyOptionDraft()]) : [],
-      unit: next === 'select' ? '' : condition.unit,
+      options:
+        (nextComponent?.requiresOptions ?? next === 'select')
+          ? condition.options.length > 0
+            ? condition.options
+            : [emptyOptionDraft()]
+          : [],
+      unit: (nextComponent?.supportsUnit ?? next !== 'select') ? condition.unit : '',
     })
   }
 
@@ -441,7 +474,7 @@ function ConditionEditor({
             aria-label={`${labelPrefix} 条件码`}
             aria-invalid={codeError ? true : undefined}
             value={condition.code}
-            placeholder="0-127"
+            placeholder={`0-${codeLimit - 1}`}
             autoComplete="off"
             onChange={(event) => onChange({ ...condition, code: event.target.value })}
           />
@@ -462,10 +495,11 @@ function ConditionEditor({
           {labelError && <span className="field-error">{labelError}</span>}
         </label>
 
-        <label className="meta-field">
+        <label className={`meta-field${componentError ? ' has-error' : ''}`}>
           <span className="field-label">控件</span>
           <select
             aria-label={`${labelPrefix} 控件`}
+            aria-invalid={componentError ? true : undefined}
             value={condition.component}
             onChange={(event) => changeComponent(event.target.value as ComponentKind)}
           >
@@ -475,18 +509,21 @@ function ConditionEditor({
               </option>
             ))}
           </select>
+          {componentError && <span className="field-error">{componentError}</span>}
         </label>
 
-        <label className="meta-field">
+        <label className={`meta-field${contextKeyError ? ' has-error' : ''}`}>
           <span className="field-label">数据字段</span>
           <input
             type="text"
             aria-label={`${labelPrefix} 数据字段`}
+            aria-invalid={contextKeyError ? true : undefined}
             value={condition.contextKey}
             placeholder={condition.code.trim() ? `condition_${condition.code.trim()}` : '默认 condition_条件码'}
             autoComplete="off"
             onChange={(event) => onChange({ ...condition, contextKey: event.target.value })}
           />
+          {contextKeyError && <span className="field-error">{contextKeyError}</span>}
         </label>
       </div>
 
@@ -494,17 +531,17 @@ function ConditionEditor({
         <span className="field-label">操作符</span>
         <div className="value-options" role="group" aria-label={`${labelPrefix} 操作符`}>
           {operatorOptions.map((operator) => {
-            const active = condition.operators.includes(operator.value)
+            const active = condition.operators.includes(operator.symbol)
             return (
               <button
-                key={operator.value}
+                key={operator.symbol}
                 type="button"
                 className={`value-option operator-option${active ? ' active' : ''}`}
                 aria-pressed={active}
-                onClick={() => toggleOperator(operator.value)}
+                onClick={() => toggleOperator(operator.symbol)}
               >
                 {operator.label}
-                <span className="operator-symbol">{operator.value}</span>
+                <span className="operator-symbol">{operator.symbol}</span>
               </button>
             )
           })}
@@ -512,7 +549,7 @@ function ConditionEditor({
         {operatorsError && <span className="field-error">{operatorsError}</span>}
       </div>
 
-      {condition.component === 'select' ? (
+      {showsOptions ? (
         <div className={`meta-field${optionsError ? ' has-error' : ''}`}>
           <div className="option-head">
             <span className="field-label">选项</span>
@@ -558,19 +595,21 @@ function ConditionEditor({
           )}
           {optionsError && <span className="field-error">{optionsError}</span>}
         </div>
-      ) : (
-        <label className="meta-field">
+      ) : showsUnit ? (
+        <label className={`meta-field${unitError ? ' has-error' : ''}`}>
           <span className="field-label">单位</span>
           <input
             type="text"
             aria-label={`${labelPrefix} 单位`}
+            aria-invalid={unitError ? true : undefined}
             value={condition.unit}
             placeholder={condition.component === 'datepicker' ? '如 年月日' : '如 分'}
             autoComplete="off"
             onChange={(event) => onChange({ ...condition, unit: event.target.value })}
           />
+          {unitError && <span className="field-error">{unitError}</span>}
         </label>
-      )}
+      ) : null}
     </article>
   )
 }

@@ -218,15 +218,4 @@ func decode[T any](t *testing.T, raw []byte) T {
 	return value
 }
 
-type scopeMetaResponse struct {
-	Value      string        `json:"value"`
-	ConfigList []meta.Config `json:"configList"`
-	Connectors []struct {
-		Value string `json:"value"`
-	} `json:"connectors"`
-	DataFields []struct {
-		Key       string `json:"key"`
-		Label     string `json:"label"`
-		Component string `json:"component"`
-	} `json:"dataFields"`
-}
+type scopeMetaResponse = meta.Scope

@@ -13,6 +13,7 @@ export interface Option {
 
 export interface MetaOperator {
   value: string
+  symbol: string
   label: string
   multipleValues: boolean
 }
@@ -53,20 +54,27 @@ export interface MetaPage {
   dataFields?: MatchField[]
 }
 
-export interface MetaOperatorOption {
-  value: string
-  label: string
-}
-
 export interface MetaComponent {
   value: ComponentKind
   label: string
-  operators: MetaOperatorOption[]
+  operators: MetaOperator[]
+  defaultOperators: string[]
+  requiresOptions: boolean
+  supportsUnit: boolean
 }
 
 export interface MetaResponse {
   scopes: MetaPage[]
   components: MetaComponent[]
+  codeLimit: number
+}
+
+export interface ConfigIssue {
+  scopeIndex: number
+  scope?: string
+  conditionIndex: number
+  field: string
+  message: string
 }
 
 export interface RuleRecord {

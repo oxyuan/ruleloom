@@ -1,4 +1,4 @@
-import type { ComponentKind, MetaComponent, RuleConditionConfig, RuleScopeConfig } from './types'
+import type { ComponentKind, ConfigIssue, MetaComponent, MetaOperator, RuleConditionConfig, RuleScopeConfig } from './types'
 
 export interface OptionDraft {
   id: string
@@ -35,12 +35,6 @@ function newId(): string {
   return `config-${seed}`
 }
 
-const DEFAULT_OPERATORS: Record<ComponentKind, string[]> = {
-  select: ['=', '≠', 'in', 'not in'],
-  input: ['=', '>', '≥', '<', '≤'],
-  datepicker: ['>', '≥', '<', '≤'],
-}
-
 export function scopeNameKey(scopeId: string): string {
   return `scope:${scopeId}`
 }
@@ -49,7 +43,7 @@ export function scopeConditionsKey(scopeId: string): string {
   return `scope-conditions:${scopeId}`
 }
 
-export function conditionFieldKey(conditionId: string, field: 'code' | 'label' | 'operators' | 'options'): string {
+export function conditionFieldKey(conditionId: string, field: string): string {
   return `condition:${conditionId}:${field}`
 }
 
@@ -57,29 +51,30 @@ export function emptyOptionDraft(): OptionDraft {
   return { id: newId(), value: '', label: '' }
 }
 
-export function componentOptions(components: MetaComponent[], component: ComponentKind): MetaComponent['operators'] {
+export function componentOptions(components: MetaComponent[], component: ComponentKind): MetaOperator[] {
   return components.find((item) => item.value === component)?.operators ?? []
 }
 
 export function defaultOperators(components: MetaComponent[], component: ComponentKind): string[] {
-  const allowed = componentOptions(components, component).map((item) => item.value)
-  const defaults = DEFAULT_OPERATORS[component].filter((value) => allowed.includes(value))
+  const componentMeta = components.find((item) => item.value === component)
+  const allowed = (componentMeta?.operators ?? []).map((item) => item.symbol)
+  const defaults = (componentMeta?.defaultOperators ?? []).filter((value) => allowed.includes(value))
   return defaults.length > 0 ? defaults : allowed
 }
 
-export function nextConditionCode(conditions: ConditionDraft[]): string {
+export function nextConditionCode(conditions: ConditionDraft[], codeLimit: number): string {
   const used = new Set<number>()
   for (const condition of conditions) {
     const text = condition.code.trim()
     const code = Number(text)
-    if (text !== '' && Number.isInteger(code) && code >= 0 && code < 128) {
+    if (text !== '' && Number.isInteger(code) && code >= 0 && code < codeLimit) {
       used.add(code)
     }
   }
-  for (let code = 1; code < 128; code += 1) {
+  for (let code = 1; code < codeLimit; code += 1) {
     if (!used.has(code)) return String(code)
   }
-  return used.has(0) ? '' : '0'
+  return codeLimit > 0 && !used.has(0) ? '0' : ''
 }
 
 export function emptyConditionDraft(components: MetaComponent[], code = '1'): ConditionDraft {
@@ -160,7 +155,7 @@ export function snapshotOf(scopes: ScopeDraft[]): string {
   return JSON.stringify(toConfigPayload(scopes))
 }
 
-export function validateConfig(scopes: ScopeDraft[], components: MetaComponent[]): ConfigErrors {
+export function validateConfig(scopes: ScopeDraft[], components: MetaComponent[], codeLimit: number): ConfigErrors {
   const errors: ConfigErrors = {}
   const scopeCounts = new Map<string, number>()
   for (const scope of scopes) {
@@ -181,7 +176,7 @@ export function validateConfig(scopes: ScopeDraft[], components: MetaComponent[]
     const codes: (number | null)[] = scope.conditions.map((condition) => {
       const text = condition.code.trim()
       const code = Number(text)
-      if (!/^\d+$/.test(text) || !Number.isInteger(code) || code < 0 || code >= 128) return null
+      if (!/^\d+$/.test(text) || !Number.isInteger(code) || code < 0 || code >= codeLimit) return null
       return code
     })
     const codeCounts = new Map<number, number>()
@@ -191,14 +186,15 @@ export function validateConfig(scopes: ScopeDraft[], components: MetaComponent[]
     scope.conditions.forEach((condition, index) => {
       const code = codes[index]
       if (code === null) {
-        errors[conditionFieldKey(condition.id, 'code')] = '条件码须为 0 到 127 的整数'
+        errors[conditionFieldKey(condition.id, 'code')] = `条件码须为 0 到 ${codeLimit - 1} 的整数`
       } else if ((codeCounts.get(code) ?? 0) > 1) {
         errors[conditionFieldKey(condition.id, 'code')] = `条件码 ${code} 重复`
       }
       if (condition.label.trim() === '') {
         errors[conditionFieldKey(condition.id, 'label')] = '请填写条件名称'
       }
-      const allowed = componentOptions(components, condition.component).map((item) => item.value)
+      const componentMeta = components.find((item) => item.value === condition.component)
+      const allowed = (componentMeta?.operators ?? []).map((item) => item.symbol)
       if (condition.operators.length === 0) {
         errors[conditionFieldKey(condition.id, 'operators')] = '至少选择一个操作符'
       } else if (new Set(condition.operators).size !== condition.operators.length) {
@@ -206,7 +202,7 @@ export function validateConfig(scopes: ScopeDraft[], components: MetaComponent[]
       } else if (condition.operators.some((operator) => !allowed.includes(operator))) {
         errors[conditionFieldKey(condition.id, 'operators')] = '当前控件不支持所选操作符'
       }
-      if (condition.component === 'select') {
+      if (componentMeta?.requiresOptions ?? condition.component === 'select') {
         if (condition.options.length === 0) {
           errors[conditionFieldKey(condition.id, 'options')] = '至少添加一个选项'
         } else if (condition.options.some((option) => option.value.trim() === '' || option.label.trim() === '')) {
@@ -225,6 +221,23 @@ export function validateConfig(scopes: ScopeDraft[], components: MetaComponent[]
         }
       }
     })
+  }
+  return errors
+}
+
+export function serverIssueErrors(scopes: ScopeDraft[], issues: ConfigIssue[]): ConfigErrors {
+  const errors: ConfigErrors = {}
+  for (const issue of issues) {
+    const scope = scopes[issue.scopeIndex]
+    if (!scope) continue
+    if (issue.conditionIndex < 0) {
+      if (issue.field === 'scope') errors[scopeNameKey(scope.id)] = issue.message
+      else if (issue.field === 'conditions') errors[scopeConditionsKey(scope.id)] = issue.message
+      continue
+    }
+    const condition = scope.conditions[issue.conditionIndex]
+    if (!condition) continue
+    errors[conditionFieldKey(condition.id, issue.field)] = issue.message
   }
   return errors
 }

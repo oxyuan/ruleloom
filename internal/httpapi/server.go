@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/oxyuan/ruleforge/config"
 	"github.com/oxyuan/ruleloom/internal/store"
 )
 
@@ -17,24 +18,23 @@ type Server struct {
 	store     *store.Store
 	staticDir string
 	mu        sync.RWMutex
-	config    *configState
+	config    *config.Catalog
 }
 
 func NewHandler(st *store.Store, staticDir string) (http.Handler, error) {
 	raw, err := st.GetConfig(context.Background())
-	var state *configState
+	var catalog *config.Catalog
 	switch {
 	case err == nil:
-		state, err = parseConfigState(raw)
+		catalog, err = parseConfig(raw)
 		if err != nil {
 			return nil, err
 		}
 	case errors.Is(err, store.ErrConfigMissing):
-		state = emptyConfigState()
 	default:
 		return nil, err
 	}
-	server := &Server{store: st, staticDir: staticDir, config: state}
+	server := &Server{store: st, staticDir: staticDir, config: catalog}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/meta", server.handleMeta)
 	mux.HandleFunc("GET /api/config", server.handleGetConfig)
@@ -55,7 +55,7 @@ func NewHandler(st *store.Store, staticDir string) (http.Handler, error) {
 	return mux, nil
 }
 
-func (s *Server) currentConfig() *configState {
+func (s *Server) currentConfig() *config.Catalog {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.config

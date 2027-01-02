@@ -25,28 +25,23 @@ func TestMetaEndpoint(t *testing.T) {
 	}
 	response := decode[struct {
 		Scopes     []scopeMetaResponse `json:"scopes"`
-		Components []struct {
-			Value     string `json:"value"`
-			Label     string `json:"label"`
-			Operators []struct {
-				Value string `json:"value"`
-				Label string `json:"label"`
-			} `json:"operators"`
-		} `json:"components"`
+		Components []meta.Component    `json:"components"`
+		CodeLimit  int                 `json:"codeLimit"`
 	}](t, raw)
 	if len(response.Scopes) != 2 || response.Scopes[0].Value != "order" || response.Scopes[1].Value != "invoice" {
 		t.Fatalf("作用域元数据不正确: %+v", response.Scopes)
 	}
-	if len(response.Components) != 3 {
-		t.Fatalf("控件配置数量不正确: %+v", response.Components)
+	if len(response.Components) != 3 || response.CodeLimit != 128 {
+		t.Fatalf("控件配置不正确: %d %+v", response.CodeLimit, response.Components)
 	}
 	if response.Components[0].Value != "select" || response.Components[0].Label != "下拉选择器" ||
-		len(response.Components[0].Operators) != 8 || response.Components[0].Operators[1].Value != "≠" ||
-		response.Components[0].Operators[1].Label != "不等于" {
+		len(response.Components[0].Operators) != 8 || response.Components[0].Operators[1].Symbol != "≠" ||
+		response.Components[0].Operators[1].Label != "不等于" || !response.Components[0].RequiresOptions ||
+		response.Components[0].SupportsUnit || len(response.Components[0].DefaultOperators) != 4 {
 		t.Fatalf("下拉选择器操作符配置不正确: %+v", response.Components[0])
 	}
 	if response.Components[2].Value != "datepicker" || len(response.Components[2].Operators) != 4 ||
-		response.Components[2].Operators[0].Value != ">" {
+		response.Components[2].Operators[0].Symbol != ">" || !response.Components[2].SupportsUnit {
 		t.Fatalf("日期选择器操作符配置不正确: %+v", response.Components[2])
 	}
 	order := response.Scopes[0]
@@ -197,17 +192,31 @@ func TestConfigEndpoint(t *testing.T) {
 		name        string
 		config      string
 		wantMessage string
+		wantField   string
+		wantScope   int
+		wantCond    int
 	}{
-		{name: "非法JSON", config: `[{"scope":`, wantMessage: "解析规则配置失败"},
-		{name: "未知字段", config: `[{"scope":"order","conditions":[],"extra":1}]`, wantMessage: "解析规则配置失败"},
-		{name: "条件为空", config: `[{"scope":"order","conditions":[]}]`, wantMessage: "缺少条件列表"},
+		{name: "非法JSON", config: `[{"scope":`, wantMessage: "解析规则配置失败", wantField: "", wantScope: 0, wantCond: 0},
+		{name: "未知字段", config: `[{"scope":"order","conditions":[],"extra":1}]`, wantMessage: "解析规则配置失败", wantField: "", wantScope: 0, wantCond: 0},
+		{
+			name: "条件为空", config: `[{"scope":"order","conditions":[]}]`,
+			wantMessage: "缺少条件列表", wantField: "conditions", wantScope: 0, wantCond: -1,
+		},
 		{
 			name: "作用域重复",
 			config: `[
 				{"scope":"order","conditions":[{"code":1,"label":"标签","component":"select","operators":["="],"options":[{"value":"1","label":"常规"}]}]},
 				{"scope":"order","conditions":[{"code":1,"label":"标签","component":"select","operators":["="],"options":[{"value":"1","label":"常规"}]}]}
 			]`,
-			wantMessage: "作用域重复",
+			wantMessage: "作用域重复", wantField: "scope", wantScope: 0, wantCond: -1,
+		},
+		{
+			name: "重复条件码",
+			config: `[{"scope":"order","conditions":[
+				{"code":1,"label":"标签","component":"select","operators":["="],"options":[{"value":"1","label":"常规"}]},
+				{"code":1,"label":"优先级","component":"select","operators":["="],"options":[{"value":"1","label":"常规"}]}
+			]}]`,
+			wantMessage: "条件码重复", wantField: "code", wantScope: 0, wantCond: 0,
 		},
 	}
 	for _, tc := range invalidCases {
@@ -218,6 +227,20 @@ func TestConfigEndpoint(t *testing.T) {
 			}
 			if !strings.Contains(string(raw), tc.wantMessage) {
 				t.Fatalf("错误信息应包含 %q: %s", tc.wantMessage, raw)
+			}
+			if tc.wantField == "" {
+				return
+			}
+			body := decode[struct {
+				Error  string         `json:"error"`
+				Issues []config.Issue `json:"issues"`
+			}](t, raw)
+			if len(body.Issues) == 0 {
+				t.Fatalf("配置校验失败应返回字段问题: %s", raw)
+			}
+			issue := body.Issues[0]
+			if issue.Field != tc.wantField || issue.ScopeIndex != tc.wantScope || issue.ConditionIndex != tc.wantCond {
+				t.Fatalf("字段问题定位不正确: %+v", issue)
 			}
 		})
 	}

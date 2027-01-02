@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/oxyuan/ruleforge/render"
 	"github.com/oxyuan/ruleforge/rule"
 	"github.com/oxyuan/ruleloom/internal/store"
 )
@@ -54,7 +53,7 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx, err := scope.binder.BuildContext(req.Data)
+	ctx, err := scope.Binder.BuildContext(req.Data)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -66,13 +65,13 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 	}
 	entry := store.MatchLog{
 		RuleID:          record.ID,
-		Scope:           scope.value,
+		Scope:           string(scope.Name),
 		RuleName:        record.Name,
 		RuleVersion:     record.Version,
-		RuleDescription: render.Describe(scope.runtime.Engine(), record.Document.Tokens),
+		RuleDescription: scope.Runtime.Describe(record.Document.Tokens),
 		Data:            data,
 	}
-	result := scope.runtime.MatchDocument(record.Document, ctx)
+	result := scope.Runtime.MatchDocument(record.Document, ctx)
 	entry.Trace = result.Trace
 	entry.TraceEntries = result.TraceEntries
 	if result.Err != nil {

@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oxyuan/ruleforge/render"
+	"github.com/oxyuan/ruleforge/config"
 	"github.com/oxyuan/ruleforge/rule"
 	"github.com/oxyuan/ruleloom/internal/store"
 )
@@ -64,12 +64,12 @@ func (s *Server) handleCreateRule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	doc, err := s.buildDocument(scope, req.Tokens)
+	doc, err := buildDocument(scope, req.Tokens)
 	if err != nil {
 		writeRuleError(w, err)
 		return
 	}
-	description := render.Describe(scope.runtime.Engine(), doc.Tokens)
+	description := scope.Runtime.Describe(doc.Tokens)
 	created, err := s.store.Create(r.Context(), req.Name, doc, description)
 	if err != nil {
 		s.internalError(w, err)
@@ -123,12 +123,12 @@ func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	doc, err := s.buildDocument(scope, req.Tokens)
+	doc, err := buildDocument(scope, req.Tokens)
 	if err != nil {
 		writeRuleError(w, err)
 		return
 	}
-	description := render.Describe(scope.runtime.Engine(), doc.Tokens)
+	description := scope.Runtime.Describe(doc.Tokens)
 	updated, err := s.store.Update(r.Context(), id, req.Name, doc, description, req.Version)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, store.ErrNotFound.Error())
@@ -180,23 +180,23 @@ func (s *Server) decodeRuleRequest(w http.ResponseWriter, r *http.Request) (rule
 	return req, true
 }
 
-func (s *Server) buildDocument(scope scopeState, tokens []rule.Token) (rule.Document, error) {
-	doc := rule.NewDocument(scope.value, tokens)
-	if err := scope.runtime.ValidateDocument(doc); err != nil {
+func buildDocument(scope config.Scope, tokens []rule.Token) (rule.Document, error) {
+	doc := rule.NewDocument(string(scope.Name), tokens)
+	if err := scope.Runtime.ValidateDocument(doc); err != nil {
 		return rule.Document{}, err
 	}
 	return doc, nil
 }
 
-func toResponse(state *configState, record store.Rule) ruleResponse {
+func toResponse(state *config.Catalog, record store.Rule) ruleResponse {
 	tokens := record.Document.Tokens
 	if tokens == nil {
 		tokens = []rule.Token{}
 	}
 	scopeName := record.Document.Scope
 	description := ""
-	if scope, ok := state.scope(scopeName); ok {
-		description = render.Describe(scope.runtime.Engine(), tokens)
+	if scope, ok := state.FindScope(scopeName); ok {
+		description = scope.Runtime.Describe(tokens)
 	}
 	return ruleResponse{
 		ID:          record.ID,
@@ -264,15 +264,15 @@ func (s *Server) handleGetRuleVersion(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toVersionResponse(s.currentConfig(), record, currentVersion))
 }
 
-func toVersionResponse(state *configState, record store.RuleVersion, currentVersion int) ruleVersionResponse {
+func toVersionResponse(state *config.Catalog, record store.RuleVersion, currentVersion int) ruleVersionResponse {
 	tokens := record.Document.Tokens
 	if tokens == nil {
 		tokens = []rule.Token{}
 	}
 	description := record.Description
 	if description == "" {
-		if scope, ok := state.scope(record.Scope); ok {
-			description = render.Describe(scope.runtime.Engine(), tokens)
+		if scope, ok := state.FindScope(record.Scope); ok {
+			description = scope.Runtime.Describe(tokens)
 		}
 	}
 	return ruleVersionResponse{
